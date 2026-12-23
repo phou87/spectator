@@ -1,0 +1,19 @@
+// -*- C++ -*-
+#ifndef SPECTATOR_INITIALIZER_LIST
+#define SPECTATOR_INITIALIZER_LIST
+
+// <initializer_list>: the type of a list in braces, such as {1, 2, 3}.
+//
+// We cannot write this one ourselves. The language says that a list in braces
+// makes a std::initializer_list, so the compiler insists on the real one. All
+// we do is give it a name in our own namespace.
+
+#include <initializer_list>
+
+namespace spectator {
+
+using ::std::initializer_list;
+
+} // close namespace spectator
+
+#endif

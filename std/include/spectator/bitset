@@ -1,0 +1,287 @@
+// -*- C++ -*-
+#ifndef SPECTATOR_BITSET
+#define SPECTATOR_BITSET
+
+// <bitset>: a fixed number of on/off switches, packed together so that each
+// takes only one bit. (See parts/containers/bit_reference.h for how to work
+// with a single bit.)
+//
+// Bit number 0 is the one on the right, just as with the digits of a number.
+// So bitset<4>("0001")[0] is true.
+
+#include "stdexcept"
+#include "string"
+#include "parts/basic_types.h"
+#include "parts/containers/bit_reference.h"
+#include "parts/functional/hash.h"
+
+namespace spectator {
+
+template<size_t Size>
+class bitset {
+public:
+    typedef BitReference reference;
+
+    // ---- Creating ----
+
+    // All bits are off.
+    constexpr bitset() noexcept : words_() { }
+
+    // Uses the bits of a number.
+    bitset(unsigned long long number) noexcept : words_()
+    {
+        words_[0] = number;
+        clearUnusedBits();
+    }
+
+    // Uses text such as "10110".
+    template<typename Char, typename Traits, typename Alloc>
+    explicit bitset(const basic_string<Char, Traits, Alloc> &text,
+                    typename basic_string<Char, Traits, Alloc>::size_type start = 0,
+                    typename basic_string<Char, Traits, Alloc>::size_type count =
+                        basic_string<Char, Traits, Alloc>::npos,
+                    Char zero = Char('0'), Char one = Char('1')) : words_()
+    {
+        if (start > text.size()) throwOutOfRange("bitset: this position is past the end");
+        if (count > text.size() - start) count = text.size() - start;
+        readText<Traits>(text.data() + start, count, zero, one);
+    }
+
+    template<typename Char>
+    explicit bitset(const Char *text, size_t count = static_cast<size_t>(-1),
+                    Char zero = Char('0'), Char one = Char('1')) : words_()
+    {
+        if (count == static_cast<size_t>(-1)) count = char_traits<Char>::length(text);
+        readText<char_traits<Char>>(text, count, zero, one);
+    }
+
+    // ---- Looking at bits ----
+
+    static constexpr size_t size() noexcept { return Size; }
+
+    // operator[] does not check the position, but test() does.
+    reference operator[](size_t position)
+    { return reference(words_ + position / BITS_PER_WORD, position % BITS_PER_WORD); }
+
+    constexpr bool operator[](size_t position) const
+    { return (words_[position / BITS_PER_WORD] >> (position % BITS_PER_WORD)) & 1; }
+
+    bool test(size_t position) const
+    {
+        checkPosition(position);
+        return (*this)[position];
+    }
+
+    // How many bits are on?
+    size_t count() const noexcept
+    {
+        size_t result = 0;
+        for (BitWord word : words_) {
+            // "word & (word - 1)" turns off the last bit that is on. So we go
+            // around this loop once for each of those.
+            for (; word != 0; word &= word - 1)
+                ++result;
+        }
+        return result;
+    }
+
+    bool any() const noexcept
+    {
+        for (BitWord word : words_)
+            if (word != 0)
+                return true;
+        return false;
+    }
+
+    bool none() const noexcept { return !any(); }
+    bool all() const noexcept { return count() == Size; }
+
+    // ---- Changing bits ----
+
+    // Turns all of them on.
+    bitset &set() noexcept
+    {
+        for (BitWord &word : words_)
+            word = ~BitWord(0);
+        clearUnusedBits();
+        return *this;
+    }
+
+    bitset &set(size_t position, bool value = true)
+    {
+        checkPosition(position);
+        (*this)[position] = value;
+        return *this;
+    }
+
+    // Turns all of them off.
+    bitset &reset() noexcept
+    {
+        for (BitWord &word : words_)
+            word = 0;
+        return *this;
+    }
+
+    bitset &reset(size_t position) { return set(position, false); }
+
+    bitset &flip() noexcept
+    {
+        for (BitWord &word : words_)
+            word = ~word;
+        clearUnusedBits();
+        return *this;
+    }
+
+    bitset &flip(size_t position)
+    {
+        checkPosition(position);
+        (*this)[position].flip();
+        return *this;
+    }
+
+    // ---- Combining. These handle a whole word full of bits at once. ----
+
+    bitset &operator&=(const bitset &other) noexcept
+    {
+        for (size_t i = 0; i < WORD_COUNT; ++i) words_[i] &= other.words_[i];
+        return *this;
+    }
+
+    bitset &operator|=(const bitset &other) noexcept
+    {
+        for (size_t i = 0; i < WORD_COUNT; ++i) words_[i] |= other.words_[i];
+        return *this;
+    }
+
+    bitset &operator^=(const bitset &other) noexcept
+    {
+        for (size_t i = 0; i < WORD_COUNT; ++i) words_[i] ^= other.words_[i];
+        return *this;
+    }
+
+    bitset operator~() const noexcept { return bitset(*this).flip(); }
+
+    // Shifting moves every bit to another position. The empty places that this
+    // leaves are filled with zeros.
+    bitset &operator<<=(size_t distance) noexcept
+    {
+        for (size_t i = Size; i > 0; --i)
+            (*this)[i - 1] = i > distance && bitAt(i - 1 - distance);
+        return *this;
+    }
+
+    bitset &operator>>=(size_t distance) noexcept
+    {
+        for (size_t i = 0; i < Size; ++i)
+            (*this)[i] = distance < Size - i && bitAt(i + distance);
+        return *this;
+    }
+
+    bitset operator<<(size_t distance) const noexcept { return bitset(*this) <<= distance; }
+    bitset operator>>(size_t distance) const noexcept { return bitset(*this) >>= distance; }
+
+    bool operator==(const bitset &other) const noexcept
+    {
+        for (size_t i = 0; i < WORD_COUNT; ++i)
+            if (words_[i] != other.words_[i])
+                return false;
+        return true;
+    }
+
+    bool operator!=(const bitset &other) const noexcept { return !(*this == other); }
+
+    // ---- Converting ----
+
+    unsigned long long to_ullong() const
+    {
+        for (size_t i = 1; i < WORD_COUNT; ++i)
+            if (words_[i] != 0)
+                throw overflow_error("bitset: the value does not fit in this type");
+        return words_[0];
+    }
+
+    unsigned long to_ulong() const
+    {
+        const unsigned long long value = to_ullong();
+        if (static_cast<unsigned long>(value) != value)
+            throw overflow_error("bitset: the value does not fit in this type");
+        return static_cast<unsigned long>(value);
+    }
+
+    template<typename Char = char, typename Traits = char_traits<Char>,
+             typename Alloc = allocator<Char>>
+    basic_string<Char, Traits, Alloc> to_string(Char zero = Char('0'), Char one = Char('1')) const
+    {
+        basic_string<Char, Traits, Alloc> result(Size, zero);
+        for (size_t i = 0; i < Size; ++i)
+            if ((*this)[i])
+                result[Size - 1 - i] = one;   // Bit 0 is on the right.
+        return result;
+    }
+
+private:
+    // How many words do we need? Round up, and use at least one.
+    static constexpr size_t WORD_COUNT =
+        Size == 0 ? 1 : (Size + BITS_PER_WORD - 1) / BITS_PER_WORD;
+
+    bool bitAt(size_t position) const
+    { return static_cast<const bitset &>(*this)[position]; }
+
+    void checkPosition(size_t position) const
+    { if (position >= Size) throwOutOfRange("bitset: there is no bit at this position"); }
+
+    // The last word can have more bits than we need. We keep those at 0, so
+    // that count() and == do not have to worry about them.
+    void clearUnusedBits() noexcept
+    {
+        if (Size == 0) words_[0] = 0;
+        else if (Size % BITS_PER_WORD != 0)
+            words_[WORD_COUNT - 1] &= (BitWord(1) << (Size % BITS_PER_WORD)) - 1;
+    }
+
+    template<typename Traits, typename Char>
+    void readText(const Char *text, size_t count, Char zero, Char one)
+    {
+        // If the text is too long, only the first part of it is used.
+        const size_t used = count < Size ? count : Size;
+        for (size_t i = 0; i < count; ++i) {
+            if (Traits::eq(text[i], one)) {
+                if (i < used) (*this)[used - 1 - i] = true;
+            } else if (!Traits::eq(text[i], zero)) {
+                throwInvalidArgument("bitset: the text may only have zeros and ones");
+            }
+        }
+    }
+
+    friend struct hash<bitset>;
+
+    BitWord words_[WORD_COUNT];
+};
+
+template<size_t Size>
+constexpr size_t bitset<Size>::WORD_COUNT;
+
+template<size_t Size>
+bitset<Size> operator&(const bitset<Size> &a, const bitset<Size> &b) noexcept
+{ return bitset<Size>(a) &= b; }
+
+template<size_t Size>
+bitset<Size> operator|(const bitset<Size> &a, const bitset<Size> &b) noexcept
+{ return bitset<Size>(a) |= b; }
+
+template<size_t Size>
+bitset<Size> operator^(const bitset<Size> &a, const bitset<Size> &b) noexcept
+{ return bitset<Size>(a) ^= b; }
+
+template<size_t Size>
+struct hash<bitset<Size>> {
+    typedef bitset<Size> argument_type;
+    typedef size_t result_type;
+
+    size_t operator()(const bitset<Size> &bits) const noexcept
+    { return hashBytes(bits.words_, sizeof(bits.words_)); }
+};
+
+} // close namespace spectator
+
+#endif

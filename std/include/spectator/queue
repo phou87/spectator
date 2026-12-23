@@ -1,0 +1,187 @@
+// -*- C++ -*-
+#ifndef SPECTATOR_QUEUE
+#define SPECTATOR_QUEUE
+
+// <queue>: a waiting line, and a waiting line where important things go first.
+//
+// Like stack, these are thin layers around another container.
+
+#include "deque"
+#include "vector"
+#include "parts/algorithm/heap.h"
+#include "parts/functional/comparisons.h"
+#include "parts/iterator/iterator_traits.h"
+#include "parts/type_traits/logic.h"
+#include "parts/utility/move_forward.h"
+#include "parts/utility/swap.h"
+
+namespace spectator {
+
+// The first one in is the first one out: add at the back, take from the front.
+template<typename T, typename Container = deque<T>>
+class queue {
+public:
+    typedef Container container_type;
+    typedef typename Container::value_type value_type;
+    typedef typename Container::size_type size_type;
+    typedef typename Container::reference reference;
+    typedef typename Container::const_reference const_reference;
+
+    queue() : c() { }
+    explicit queue(const Container &container) : c(container) { }
+    explicit queue(Container &&container) : c(spectator::move(container)) { }
+
+    bool empty() const { return c.empty(); }
+    size_type size() const { return c.size(); }
+
+    reference front() { return c.front(); }
+    const_reference front() const { return c.front(); }
+    reference back() { return c.back(); }
+    const_reference back() const { return c.back(); }
+
+    void push(const value_type &value) { c.push_back(value); }
+    void push(value_type &&value) { c.push_back(spectator::move(value)); }
+
+    template<typename... Args>
+    void emplace(Args &&... args) { c.emplace_back(spectator::forward<Args>(args)...); }
+
+    void pop() { c.pop_front(); }
+
+    void swap(queue &other)
+    {
+        using spectator::swap;
+        swap(c, other.c);
+    }
+
+    template<typename U, typename C>
+    friend bool operator==(const queue<U, C> &a, const queue<U, C> &b);
+
+    template<typename U, typename C>
+    friend bool operator<(const queue<U, C> &a, const queue<U, C> &b);
+
+protected:
+    Container c;   // The standard gives this name to it.
+};
+
+template<typename T, typename Container>
+void swap(queue<T, Container> &a, queue<T, Container> &b)
+{ a.swap(b); }
+
+template<typename T, typename Container>
+bool operator==(const queue<T, Container> &a, const queue<T, Container> &b)
+{ return a.c == b.c; }
+
+template<typename T, typename Container>
+bool operator<(const queue<T, Container> &a, const queue<T, Container> &b)
+{ return a.c < b.c; }
+
+template<typename T, typename Container>
+bool operator!=(const queue<T, Container> &a, const queue<T, Container> &b)
+{ return !(a == b); }
+
+template<typename T, typename Container>
+bool operator>(const queue<T, Container> &a, const queue<T, Container> &b)
+{ return b < a; }
+
+template<typename T, typename Container>
+bool operator<=(const queue<T, Container> &a, const queue<T, Container> &b)
+{ return !(b < a); }
+
+template<typename T, typename Container>
+bool operator>=(const queue<T, Container> &a, const queue<T, Container> &b)
+{ return !(a < b); }
+// The largest one is always at the top, whatever the order you added them in.
+//
+// The elements are kept as a heap. See parts/algorithm/heap.h for how that
+// works. To get the smallest at the top instead, use greater<T> to compare.
+template<typename T, typename Container = vector<T>,
+         typename Compare = less<typename Container::value_type>>
+class priority_queue {
+public:
+    typedef Container container_type;
+    typedef Compare value_compare;
+    typedef typename Container::value_type value_type;
+    typedef typename Container::size_type size_type;
+    typedef typename Container::reference reference;
+    typedef typename Container::const_reference const_reference;
+
+    priority_queue() : c(), comp() { }
+    explicit priority_queue(const Compare &isLess) : c(), comp(isLess) { }
+
+    priority_queue(const Compare &isLess, const Container &container) : c(container), comp(isLess)
+    { spectator::make_heap(c.begin(), c.end(), comp); }
+
+    priority_queue(const Compare &isLess, Container &&container)
+        : c(spectator::move(container)), comp(isLess)
+    { spectator::make_heap(c.begin(), c.end(), comp); }
+
+    template<typename InputIterator,
+             typename = typename enable_if<IsIterator<InputIterator>::value>::type>
+    priority_queue(InputIterator first, InputIterator last,
+                   const Compare &isLess = Compare(), Container &&container = Container())
+        : c(spectator::move(container)), comp(isLess)
+    {
+        c.insert(c.end(), first, last);
+        spectator::make_heap(c.begin(), c.end(), comp);
+    }
+
+    template<typename InputIterator,
+             typename = typename enable_if<IsIterator<InputIterator>::value>::type>
+    priority_queue(InputIterator first, InputIterator last,
+                   const Compare &isLess, const Container &container)
+        : c(container), comp(isLess)
+    {
+        c.insert(c.end(), first, last);
+        spectator::make_heap(c.begin(), c.end(), comp);
+    }
+
+    bool empty() const { return c.empty(); }
+    size_type size() const { return c.size(); }
+
+    // You cannot change it, because then it might not be the largest any more.
+    const_reference top() const { return c.front(); }
+
+    void push(const value_type &value)
+    {
+        c.push_back(value);
+        spectator::push_heap(c.begin(), c.end(), comp);
+    }
+
+    void push(value_type &&value)
+    {
+        c.push_back(spectator::move(value));
+        spectator::push_heap(c.begin(), c.end(), comp);
+    }
+
+    template<typename... Args>
+    void emplace(Args &&... args)
+    {
+        c.emplace_back(spectator::forward<Args>(args)...);
+        spectator::push_heap(c.begin(), c.end(), comp);
+    }
+
+    void pop()
+    {
+        spectator::pop_heap(c.begin(), c.end(), comp);
+        c.pop_back();
+    }
+
+    void swap(priority_queue &other)
+    {
+        using spectator::swap;
+        swap(c, other.c);
+        swap(comp, other.comp);
+    }
+
+protected:
+    Container c;      // The standard gives these names to them.
+    Compare comp;
+};
+
+template<typename T, typename Container, typename Compare>
+void swap(priority_queue<T, Container, Compare> &a, priority_queue<T, Container, Compare> &b)
+{ a.swap(b); }
+
+} // close namespace spectator
+
+#endif

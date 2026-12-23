@@ -1,0 +1,9 @@
+# Things the compiler makes
+*.o
+*.out
+*.dSYM/
+std/tests/build/
+
+# Editor swap files
+*.swp
+*~

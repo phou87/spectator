@@ -1,0 +1,106 @@
+// -*- C++ -*-
+#ifndef SPECTATOR_STDEXCEPT
+#define SPECTATOR_STDEXCEPT
+
+// <stdexcept>: ready-made exceptions, for reporting common mistakes.
+
+#include <exception>
+#include "parts/throw_errors.h"
+#include "string"
+
+namespace spectator {
+
+// The base class of all standard exceptions. We use the real one, because the
+// language itself throws exceptions that inherit from it. That way, you can
+// catch those and ours with the same "catch (const std::exception &)".
+using ::std::exception;
+
+// ---- logic_error: a mistake in the program, which could have been avoided ----
+
+class logic_error : public exception {
+public:
+    explicit logic_error(const string &message) : message_(message) { }
+    explicit logic_error(const char *message) : message_(message) { }
+
+    const char *what() const noexcept override { return message_.c_str(); }
+
+private:
+    string message_;
+};
+
+// A value outside of the set of values that a function can handle.
+class domain_error : public logic_error {
+public:
+    explicit domain_error(const string &message) : logic_error(message) { }
+    explicit domain_error(const char *message) : logic_error(message) { }
+};
+
+// An argument that makes no sense.
+class invalid_argument : public logic_error {
+public:
+    explicit invalid_argument(const string &message) : logic_error(message) { }
+    explicit invalid_argument(const char *message) : logic_error(message) { }
+};
+
+// Trying to make something longer than it can be.
+class length_error : public logic_error {
+public:
+    explicit length_error(const string &message) : logic_error(message) { }
+    explicit length_error(const char *message) : logic_error(message) { }
+};
+
+// Asking for something that is not there, such as element 10 out of 5.
+class out_of_range : public logic_error {
+public:
+    explicit out_of_range(const string &message) : logic_error(message) { }
+    explicit out_of_range(const char *message) : logic_error(message) { }
+};
+
+// ---- runtime_error: something that you only find out while running ----
+
+class runtime_error : public exception {
+public:
+    explicit runtime_error(const string &message) : message_(message) { }
+    explicit runtime_error(const char *message) : message_(message) { }
+
+    const char *what() const noexcept override { return message_.c_str(); }
+
+private:
+    string message_;
+};
+
+// A calculated result does not fit in its type.
+class range_error : public runtime_error {
+public:
+    explicit range_error(const string &message) : runtime_error(message) { }
+    explicit range_error(const char *message) : runtime_error(message) { }
+};
+
+// A number got too big.
+class overflow_error : public runtime_error {
+public:
+    explicit overflow_error(const string &message) : runtime_error(message) { }
+    explicit overflow_error(const char *message) : runtime_error(message) { }
+};
+
+// A number got too close to zero.
+class underflow_error : public runtime_error {
+public:
+    explicit underflow_error(const string &message) : runtime_error(message) { }
+    explicit underflow_error(const char *message) : runtime_error(message) { }
+};
+
+// ---- Used by the containers ----
+
+inline void throwOutOfRange(const char *message)
+{ throw out_of_range(message); }
+
+inline void throwLengthError(const char *message)
+{ throw length_error(message); }
+
+inline void throwInvalidArgument(const char *message)
+{ throw invalid_argument(message); }
+
+} // close namespace spectator
+
+#endif

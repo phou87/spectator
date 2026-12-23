@@ -1,0 +1,197 @@
+// -*- C++ -*-
+#ifndef SPECTATOR_UNORDERED_SET
+#define SPECTATOR_UNORDERED_SET
+
+// <unordered_set>: a collection of values, in no particular order.
+//
+// It can do the same as a set, and is usually faster, but it is not sorted. It
+// uses hashing. To see how that works, read parts/containers/hash_table.h.
+
+#include "initializer_list"
+#include "parts/containers/hash_table.h"
+#include "parts/functional/comparisons.h"
+#include "parts/functional/hash.h"
+#include "parts/iterator/iterator_traits.h"
+#include "parts/memory/allocator.h"
+#include "parts/type_traits/logic.h"
+#include "parts/type_traits/supported_operations.h"
+#include "parts/utility/move_forward.h"
+#include "parts/utility/pair.h"
+
+namespace spectator {
+
+// Every value is there at most once. If you insert it again, nothing happens.
+template<typename T, typename Hash = hash<T>, typename Equal = equal_to<T>,
+         typename Alloc = allocator<T>>
+class unordered_set : public HashTable<T, KeyIsWholeValue<T>, Hash, Equal, Alloc, true> {
+private:
+    typedef HashTable<T, KeyIsWholeValue<T>, Hash, Equal, Alloc, true> Table;
+
+public:
+    typedef typename Table::iterator iterator;
+    typedef typename Table::const_iterator const_iterator;
+    typedef typename Table::size_type size_type;
+
+    unordered_set() : unordered_set(0) { }
+
+    explicit unordered_set(size_type bucketCount, const Hash &hasher = Hash(),
+         const Equal &isEqual = Equal(), const Alloc &alloc = Alloc())
+        : Table(bucketCount, hasher, isEqual, alloc) { }
+
+    explicit unordered_set(const Alloc &alloc) : unordered_set(0, Hash(), Equal(), alloc) { }
+
+    template<typename InputIterator,
+             typename = typename enable_if<IsIterator<InputIterator>::value>::type>
+    unordered_set(InputIterator first, InputIterator last, size_type bucketCount = 0,
+                  const Hash &hasher = Hash(), const Equal &isEqual = Equal(),
+                  const Alloc &alloc = Alloc())
+        : unordered_set(bucketCount, hasher, isEqual, alloc)
+    { insert(first, last); }
+
+    unordered_set(initializer_list<T> values, size_type bucketCount = 0,
+                  const Hash &hasher = Hash(), const Equal &isEqual = Equal(),
+                  const Alloc &alloc = Alloc())
+        : unordered_set(bucketCount, hasher, isEqual, alloc)
+    { insert(values); }
+
+    unordered_set(const unordered_set &) = default;
+    unordered_set(unordered_set &&) = default;
+    unordered_set(const unordered_set &other, const Alloc &alloc) : Table(other, alloc) { }
+    unordered_set(unordered_set &&other, const Alloc &alloc) : Table(spectator::move(other), alloc) { }
+
+    unordered_set &operator=(const unordered_set &) = default;
+    unordered_set &operator=(unordered_set &&) = default;
+
+    unordered_set &operator=(initializer_list<T> values)
+    {
+        this->clear();
+        insert(values);
+        return *this;
+    }
+
+    // Returns the position, and whether the value was added. If that is false,
+    // it was already there.
+    pair<iterator, bool> insert(const T &value) { return this->insertUnique(value); }
+    pair<iterator, bool> insert(T &&value) { return this->insertUnique(spectator::move(value)); }
+
+    // The hint is there to match the sorted containers. It is of no use to us.
+    iterator insert(const_iterator, const T &value)
+    { return insert(value).first; }
+
+    iterator insert(const_iterator, T &&value)
+    { return insert(spectator::move(value)).first; }
+
+    template<typename InputIterator,
+             typename = typename enable_if<IsIterator<InputIterator>::value>::type>
+    void insert(InputIterator first, InputIterator last)
+    {
+        for (; first != last; ++first)
+            insert(*first);
+    }
+
+    void insert(initializer_list<T> values)
+    { insert(values.begin(), values.end()); }
+
+    // Builds the new value out of these arguments.
+    template<typename... Args>
+    pair<iterator, bool> emplace(Args &&... args)
+    { return this->emplaceUnique(spectator::forward<Args>(args)...); }
+
+    template<typename... Args>
+    iterator emplace_hint(const_iterator, Args &&... args)
+    { return emplace(spectator::forward<Args>(args)...).first; }
+};
+
+template<typename T, typename Hash, typename Equal, typename Alloc>
+void swap(unordered_set<T, Hash, Equal, Alloc> &a,
+          unordered_set<T, Hash, Equal, Alloc> &b)
+{ a.swap(b); }
+
+// A set in which the same value can be there more than once.
+template<typename T, typename Hash = hash<T>, typename Equal = equal_to<T>,
+         typename Alloc = allocator<T>>
+class unordered_multiset : public HashTable<T, KeyIsWholeValue<T>, Hash, Equal, Alloc, true> {
+private:
+    typedef HashTable<T, KeyIsWholeValue<T>, Hash, Equal, Alloc, true> Table;
+
+public:
+    typedef typename Table::iterator iterator;
+    typedef typename Table::const_iterator const_iterator;
+    typedef typename Table::size_type size_type;
+
+    unordered_multiset() : unordered_multiset(0) { }
+
+    explicit unordered_multiset(size_type bucketCount, const Hash &hasher = Hash(),
+         const Equal &isEqual = Equal(), const Alloc &alloc = Alloc())
+        : Table(bucketCount, hasher, isEqual, alloc) { }
+
+    explicit unordered_multiset(const Alloc &alloc) : unordered_multiset(0, Hash(), Equal(), alloc) { }
+
+    template<typename InputIterator,
+             typename = typename enable_if<IsIterator<InputIterator>::value>::type>
+    unordered_multiset(InputIterator first, InputIterator last, size_type bucketCount = 0,
+                       const Hash &hasher = Hash(), const Equal &isEqual = Equal(),
+                       const Alloc &alloc = Alloc())
+        : unordered_multiset(bucketCount, hasher, isEqual, alloc)
+    { insert(first, last); }
+
+    unordered_multiset(initializer_list<T> values, size_type bucketCount = 0,
+                       const Hash &hasher = Hash(), const Equal &isEqual = Equal(),
+                       const Alloc &alloc = Alloc())
+        : unordered_multiset(bucketCount, hasher, isEqual, alloc)
+    { insert(values); }
+
+    unordered_multiset(const unordered_multiset &) = default;
+    unordered_multiset(unordered_multiset &&) = default;
+    unordered_multiset(const unordered_multiset &other, const Alloc &alloc) : Table(other, alloc) { }
+    unordered_multiset(unordered_multiset &&other, const Alloc &alloc) : Table(spectator::move(other), alloc) { }
+
+    unordered_multiset &operator=(const unordered_multiset &) = default;
+    unordered_multiset &operator=(unordered_multiset &&) = default;
+
+    unordered_multiset &operator=(initializer_list<T> values)
+    {
+        this->clear();
+        insert(values);
+        return *this;
+    }
+
+    iterator insert(const T &value) { return this->emplaceEqual(value); }
+    iterator insert(T &&value) { return this->emplaceEqual(spectator::move(value)); }
+
+    // The hint is there to match the sorted containers. It is of no use to us.
+    iterator insert(const_iterator, const T &value)
+    { return insert(value); }
+
+    iterator insert(const_iterator, T &&value)
+    { return insert(spectator::move(value)); }
+
+    template<typename InputIterator,
+             typename = typename enable_if<IsIterator<InputIterator>::value>::type>
+    void insert(InputIterator first, InputIterator last)
+    {
+        for (; first != last; ++first)
+            insert(*first);
+    }
+
+    void insert(initializer_list<T> values)
+    { insert(values.begin(), values.end()); }
+
+    // Builds the new value out of these arguments.
+    template<typename... Args>
+    iterator emplace(Args &&... args)
+    { return this->emplaceEqual(spectator::forward<Args>(args)...); }
+
+    template<typename... Args>
+    iterator emplace_hint(const_iterator, Args &&... args)
+    { return emplace(spectator::forward<Args>(args)...); }
+};
+
+template<typename T, typename Hash, typename Equal, typename Alloc>
+void swap(unordered_multiset<T, Hash, Equal, Alloc> &a,
+          unordered_multiset<T, Hash, Equal, Alloc> &b)
+{ a.swap(b); }
+
+} // close namespace spectator
+
+#endif

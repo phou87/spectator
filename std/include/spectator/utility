@@ -1,0 +1,37 @@
+// -*- C++ -*-
+#ifndef SPECTATOR_UTILITY
+#define SPECTATOR_UTILITY
+
+// <utility>: small tools that everything else is built with.
+
+#include "parts/type_traits/reference_modifiers.h"   // declval
+#include "parts/utility/move_forward.h"              // move, forward, move_if_noexcept
+#include "parts/utility/pair.h"                      // pair, make_pair
+#include "parts/utility/swap.h"                      // swap
+
+namespace spectator {
+
+// If you write == and < for your class, then "using namespace rel_ops" gives
+// you the other four comparisons for free.
+namespace rel_ops {
+
+template<typename T>
+bool operator!=(const T &a, const T &b)
+{ return !(a == b); }
+
+template<typename T>
+bool operator>(const T &a, const T &b)
+{ return b < a; }
+
+template<typename T>
+bool operator<=(const T &a, const T &b)
+{ return !(b < a); }
+
+template<typename T>
+bool operator>=(const T &a, const T &b)
+{ return !(a < b); }
+
+} // close namespace rel_ops
+} // close namespace spectator
+
+#endif
