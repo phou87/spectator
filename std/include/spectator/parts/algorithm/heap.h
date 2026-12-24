@@ -6,11 +6,11 @@
 #include "../utility/move_forward.h"
 #include "modifying.h"
 
-// A heap is a way to arrange a range so that the largest element is always at
-// the front, and so that adding or removing an element is quick.
+// A heap is a range that has its largest element at the front, and in which adding
+// or removing an element is quick.
 //
-// Picture the range as a tree. The children of element number i are elements
-// number 2i + 1 and 2i + 2, and its parent is element number (i - 1) / 2:
+// Picture the range as a tree. The children of element i are 2i + 1 and 2i + 2, and
+// its parent is (i - 1) / 2:
 //
 //     index:   0  1  2  3  4  5               9
 //     value:   9  7  8  3  5  6             /   \              (index 0)
@@ -18,17 +18,17 @@
 //                                         / \   /
 //                                        3   5 6               (3, 4 and 5)
 //
-// There is one rule: no child is greater than its parent. Brothers and sisters
-// can be in any order, so this is much less work than keeping a range sorted.
+// The only rule is that no child is greater than its parent.
 
 namespace spectator {
 
 // Lets the element at "index" rise until its parent is not smaller than it.
-template<typename Iterator, typename Distance, typename Compare>
-void siftUp(Iterator first, Distance index, Compare &isLess)
+template<typename Iterator, typename Compare>
+void siftUp(Iterator first, typename iterator_traits<Iterator>::difference_type index,
+            Compare &isLess)
 {
     while (index > 0) {
-        Distance parent = (index - 1) / 2;
+        typename iterator_traits<Iterator>::difference_type parent = (index - 1) / 2;
         if (!isLess(first[parent], first[index])) return;
         spectator::iter_swap(first + parent, first + index);
         index = parent;
@@ -36,14 +36,15 @@ void siftUp(Iterator first, Distance index, Compare &isLess)
 }
 
 // Lets the element at "index" sink until neither of its children is larger.
-template<typename Iterator, typename Distance, typename Compare>
-void siftDown(Iterator first, Distance length, Distance index, Compare &isLess)
+template<typename Iterator, typename Compare>
+void siftDown(Iterator first, typename iterator_traits<Iterator>::difference_type length,
+              typename iterator_traits<Iterator>::difference_type index, Compare &isLess)
 {
     while (true) {
-        Distance child = 2 * index + 1;
+        typename iterator_traits<Iterator>::difference_type child = 2 * index + 1;
         if (child >= length) return;   // It has no children.
 
-        // Swap with the larger child, so that the rule also holds between them.
+        // Swap with the larger child, so that it is not smaller than the other.
         if (child + 1 < length && isLess(first[child], first[child + 1])) ++child;
         if (!isLess(first[index], first[child])) return;
 
@@ -52,13 +53,10 @@ void siftDown(Iterator first, Distance length, Distance index, Compare &isLess)
     }
 }
 
-// The new element must already be at the end; this moves it to its place.
+// The new element must already be at the end. This moves it to its place.
 template<typename Iterator, typename Compare>
 void push_heap(Iterator first, Iterator last, Compare isLess)
-{
-    if (last - first > 1)
-        siftUp(first, last - first - 1, isLess);
-}
+{ siftUp(first, last - first - 1, isLess); }
 
 template<typename Iterator>
 void push_heap(Iterator first, Iterator last)
@@ -68,22 +66,19 @@ void push_heap(Iterator first, Iterator last)
 template<typename Iterator, typename Compare>
 void pop_heap(Iterator first, Iterator last, Compare isLess)
 {
-    typedef typename iterator_traits<Iterator>::difference_type Distance;
-    Distance length = last - first;
-    if (length < 2) return;
+    if (first == last) return;
 
-    // The last element is now at the top, where it is almost certainly too
-    // small to be. So let it sink.
+    // The last element is now at the top, so let it sink.
     spectator::iter_swap(first, last - 1);
-    siftDown(first, length - 1, Distance(0), isLess);
+    siftDown(first, last - first - 1, 0, isLess);
 }
 
 template<typename Iterator>
 void pop_heap(Iterator first, Iterator last)
 { spectator::pop_heap(first, last, LessThan()); }
 
-// Elements in the second half have no children, so each is a tiny heap already.
-// Going backwards from there, each element joins two smaller heaps into one.
+// The second half has no children, so those are tiny heaps already. Going back from
+// there, each element joins two smaller heaps.
 template<typename Iterator, typename Compare>
 void make_heap(Iterator first, Iterator last, Compare isLess)
 {
@@ -99,8 +94,7 @@ template<typename Iterator>
 void make_heap(Iterator first, Iterator last)
 { spectator::make_heap(first, last, LessThan()); }
 
-// Takes out the largest again and again. Each goes just in front of the
-// previous one, so the range fills up with sorted elements from the back.
+// Takes out the largest again and again. Each goes in front of the previous one.
 template<typename Iterator, typename Compare>
 void sort_heap(Iterator first, Iterator last, Compare isLess)
 {
@@ -112,7 +106,7 @@ template<typename Iterator>
 void sort_heap(Iterator first, Iterator last)
 { spectator::sort_heap(first, last, LessThan()); }
 
-// Finds the end of the longest part, counting from the front, that is a heap.
+// Finds the end of the longest part, from the front, that is a heap.
 template<typename Iterator, typename Compare>
 Iterator is_heap_until(Iterator first, Iterator last, Compare isLess)
 {

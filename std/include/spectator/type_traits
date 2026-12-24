@@ -3,7 +3,7 @@
 #define SPECTATOR_TYPE_TRAITS
 
 // <type_traits>: asking questions about types, and changing types, while the
-// program is being compiled.
+// program is compiled.
 //
 // Start with integral_constant.h, then primary_types.h.
 

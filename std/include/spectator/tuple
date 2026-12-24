@@ -4,14 +4,15 @@
 
 // <tuple>: like a pair, but with any number of values.
 //
-// A tuple stores its first value (the "head"), and then another, smaller tuple
-// with all the rest (the "tail"). So tuple<int, char, bool> looks like this:
+// A tuple has its first value (the "head"), and a smaller tuple with the rest (the
+// "tail"):
 //
-//     int head;
-//     tuple<char, bool> tail;       // Which holds a char, and a tuple<bool>.
+//     tuple<int, char, bool>:
+//         int head;
+//         tuple<char, bool> tail;
 //
-// This goes on until we reach tuple<>, which is empty. As a result, nearly
-// everything here is written as "do it to the head, then do it to the tail".
+// This ends with tuple<>, which is empty. So most functions here do something to
+// the head, and then to the tail.
 
 #include "parts/basic_types.h"
 #include "parts/type_traits/logic.h"
@@ -27,8 +28,8 @@ namespace spectator {
 template<typename... Types>
 class tuple;
 
-// Do all of these conversions work? IsEachConvertible<From<A, B>, To<X, Y>> is
-// true if A converts to X, and B converts to Y.
+// IsEachConvertible<From<A, B>, To<X, Y>> is true if A converts to X, and B
+// converts to Y.
 template<typename... Types>
 struct TypeList { };
 
@@ -59,8 +60,8 @@ public:
     explicit tuple(const Head &head, const Tail &... tail)
         : head_(head), tail_(tail...) { }
 
-    // Accepts anything that converts to the right types. The first condition
-    // stops it from grabbing calls that are really copies of a whole tuple.
+    // Accepts anything that converts to the right types. The first condition keeps
+    // out copies of a whole tuple.
     template<typename OtherHead, typename... OtherTail, typename = typename enable_if<And<
         Not<is_same<typename decay<OtherHead>::type, tuple>>,
         IsEachConvertible<TypeList<OtherHead, OtherTail...>, TypeList<Head, Tail...>>
@@ -310,8 +311,7 @@ template<typename... Types>
 tuple<Types &...> tie(Types &... args) noexcept
 { return tuple<Types &...>(args...); }
 
-// Pass "ignore" to tie() for a value that you do not want. You can assign
-// anything to it, and nothing will happen.
+// Pass "ignore" to tie() for a value that you do not want.
 struct IgnoreEverything {
     template<typename T>
     const IgnoreEverything &operator=(const T &) const
@@ -320,8 +320,8 @@ struct IgnoreEverything {
 
 const IgnoreEverything ignore = IgnoreEverything();
 
-// Bundles up arguments so that they can be passed along later. Use the result
-// right away: it holds references, which may not stay valid for long.
+// Bundles up arguments to pass them along. Use it right away, because it holds
+// references.
 template<typename... Types>
 tuple<Types &&...> forward_as_tuple(Types &&... args) noexcept
 { return tuple<Types &&...>(spectator::forward<Types>(args)...); }
@@ -464,8 +464,7 @@ pair<First, Second>::pair(tuple<FirstArgs...> &firstArgs, IndexSequence<FirstIs.
     : first(spectator::forward<FirstArgs>(spectator::get<FirstIs>(firstArgs))...),
       second(spectator::forward<SecondArgs>(spectator::get<SecondIs>(secondArgs))...)
 {
-    // If one of the tuples is empty, then it is never used above, and some
-    // compilers warn about that. This tells them that it is fine.
+    // Avoids a warning about unused parameters, for an empty tuple.
     (void)firstArgs;
     (void)secondArgs;
 }

@@ -5,12 +5,8 @@
 
 namespace spectator {
 
-// A set and a map work the same inside. The one difference is what they look
-// at to find an element: a set uses the element itself, but in a map each
-// element is a pair, and only the first half of it is the key.
-//
-// So we write the inside of those containers just once, and pass it one of
-// these two classes to say how to get the key.
+// Sets and maps work the same inside, except for what the key is: the element
+// itself, or only the first half of the pair. These two say how to get it.
 
 template<typename T>
 struct KeyIsWholeValue {

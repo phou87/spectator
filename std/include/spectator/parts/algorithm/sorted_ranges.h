@@ -6,15 +6,13 @@
 
 // Combining two sorted ranges.
 //
-// These all work in the same way. Look at the front element of both ranges,
-// and take the smaller one. Because the ranges are sorted, that must be the
-// smallest element that is left. The functions only differ in what they do
-// with elements that are in one range, in the other, or in both.
+// Look at the front of both ranges, and take the smaller element. That must be the
+// smallest one that is left. The functions differ in what they do with elements
+// that are in one range, in the other, or in both.
 
 namespace spectator {
 
-// All elements of both. If two are equal, the one from the first range goes
-// first, which makes this usable for a stable sort.
+// All elements of both. If two are equal, the one from the first range goes first.
 template<typename Iterator1, typename Iterator2, typename OutIterator, typename Compare>
 OutIterator merge(Iterator1 first1, Iterator1 last1,
                   Iterator2 first2, Iterator2 last2, OutIterator out, Compare isLess)

@@ -21,8 +21,7 @@ public:
 
 // ---- Is there really something to call? ----
 //
-// Pointers and other function objects can be empty. Anything else, such as a
-// lambda, can always be called.
+// Pointers and other function objects can be empty. A lambda cannot.
 
 template<typename Signature>
 class function;
@@ -41,14 +40,13 @@ bool isEmptyCallable(const function<Signature> &f) { return !f; }
 
 // ---- function<Result(Args...)>: holds anything that you can call that way ----
 //
-// This one is remarkable. A function<int(int)> can hold a function pointer, or
-// a lambda, or your own class. Those are all different types, but the type of
-// the function object does not tell you which one is in there!
+// A function<int(int)> can hold a function pointer, a lambda, or your own class.
+// Those are all different types. How can one type hold them all?
 //
-// The trick is called "type erasure". Inside, there is an abstract class,
-// Holder, with virtual functions for all that we need to do. For each type that
-// you put in, the compiler makes a class that inherits from it. The function
-// object only has a pointer to the abstract class, so it does not have to know.
+// Inside, there is an abstract class, Holder, with virtual functions for all that
+// we need to do. For each type that you put in, the compiler makes a class that
+// inherits from it. We only have a pointer to a Holder. This is called "type
+// erasure".
 template<typename Result, typename... Args>
 class function<Result(Args...)> {
 private:
@@ -110,9 +108,8 @@ public:
 
     ~function() { delete holder_; }
 
-    // One assignment for everything. The parameter "other" is already a new
-    // function object, made by one of the constructors above. So we trade
-    // places with it, and it takes our old contents with it when it goes.
+    // One assignment for everything. "other" is already a new function object, so
+    // trade places with it.
     function &operator=(function other) noexcept
     {
         swap(other);
@@ -129,8 +126,7 @@ public:
         return holder_->call(spectator::forward<Args>(args)...);
     }
 
-    // What is in there? If you guess the type correctly, you get a pointer to
-    // it, and otherwise you get null.
+    // A pointer to what is in there, or null if you guess the wrong type.
 
     const ::std::type_info &target_type() const noexcept
     { return holder_ == nullptr ? typeid(void) : holder_->type(); }

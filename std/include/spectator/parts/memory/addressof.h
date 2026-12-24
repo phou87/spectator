@@ -3,11 +3,10 @@
 
 namespace spectator {
 
-// The address of an object. That is normally just &object, but a class can
-// overload the & operator to do something else. This always gets the address.
+// The address of an object, even if its class overloads the & operator.
 //
-// The trick: treat the object as if it were a char. The & of a char cannot be
-// overloaded. Then turn the result back into a pointer of the right type.
+// The & of a char cannot be overloaded, so treat the object as a char for a
+// moment.
 template<typename T>
 T *addressof(T &object) noexcept
 {

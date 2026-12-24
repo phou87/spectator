@@ -15,43 +15,38 @@
 
 // The inside of unordered_set, unordered_map, and their "multi" versions.
 //
-// Imagine storing people's phone numbers in 100 drawers. To decide on a drawer,
-// you do a calculation with the name that always gives the same number from 0
-// to 99. That calculation is called a hash. To find someone, do it again, and
-// you only have to look in that one drawer.
+// A hash function turns a key into a number, and that number picks a "bucket".
+// To find a key, you only have to look in one bucket.
 //
-// The drawers are called buckets. The elements themselves are in one long list,
-// where everything from the same bucket is next to each other. A bucket then
-// only has to say where it starts, and how many elements it has:
+// The elements are in one list, in which each bucket is a group of neighbours:
 //
 //     elements_:   [ Ada ] [ Bob ] [ Eve ] [ Kim ] [ Zoe ]
 //
-//     buckets_:    bucket 0: starts at Ada, has 3 elements (Ada, Bob, Eve)
+//     buckets_:    bucket 0: starts at Ada, has 3 elements
 //                  bucket 1: empty
 //                  bucket 2: starts at Kim, has 1 element
 //                  bucket 3: starts at Zoe, has 1 element
 //
-// If there are too many elements for the number of buckets, each bucket gets
-// full and searching gets slow. So then we make more buckets, and divide the
-// elements over them again. This is called rehashing.
+// When the buckets get too full, we make more of them and divide the elements
+// again. That is called rehashing.
 
 namespace spectator {
 
-// Finds a prime number that is at least this big. With a prime number of
-// buckets, elements spread out well even when the hashes have a pattern. (With
-// 100 buckets, the hashes 100, 200 and 300 would all end up in bucket 0.)
+inline bool isPrime(size_t number)
+{
+    if (number < 2) return false;
+    for (size_t divisor = 2; divisor <= number / divisor; ++divisor)
+        if (number % divisor == 0)
+            return false;
+    return true;
+}
+
+// A prime number of buckets spreads the elements well, even if the hashes have a
+// pattern. With 100 buckets, 100, 200 and 300 would all end up in bucket 0.
 inline size_t nextPrime(size_t number)
 {
-    if (number <= 2) return 2;
-    if (number % 2 == 0) ++number;
-
-    for (;; number += 2) {
-        bool isPrime = true;
-        for (size_t divisor = 3; isPrime && divisor <= number / divisor; divisor += 2)
-            if (number % divisor == 0)
-                isPrime = false;
-        if (isPrime) return number;
-    }
+    while (!isPrime(number)) ++number;
+    return number;
 }
 
 template<typename Value, typename KeyOfValue, typename Hash, typename Equal, typename Alloc,
@@ -84,8 +79,7 @@ public:
     typedef typename AllocTraits::pointer pointer;
     typedef typename AllocTraits::const_pointer const_pointer;
 
-    // In a set you may never change an element, because it could then be in
-    // the wrong bucket. In a map, only the key is const.
+    // You cannot change a key, because it would then be in the wrong bucket.
     typedef ListIterator<Value, AreElementsConst> iterator;
     typedef ListIterator<Value, true> const_iterator;
     typedef iterator local_iterator;
@@ -116,8 +110,7 @@ public:
     iterator find(const key_type &key) { return toIterator(findElement(key)); }
     const_iterator find(const key_type &key) const { return findElement(key); }
 
-    // Elements with equal keys are always next to each other. This finds the
-    // first one, and the position just past the last one.
+    // Elements with equal keys are always next to each other.
     pair<iterator, iterator> equal_range(const key_type &key)
     {
         const_iterator first = findElement(key);
@@ -154,7 +147,7 @@ public:
         return toIterator(last);
     }
 
-    // Removes all elements with this key, and tells you how many there were.
+    // Returns how many there were.
     size_type erase(const key_type &key)
     {
         const size_type oldSize = size();
@@ -188,7 +181,6 @@ public:
     size_type bucket_size(size_type index) const { return buckets_[index].count; }
     size_type bucket(const key_type &key) const { return bucketOf(key); }
 
-    // You can go through the elements of one bucket.
     local_iterator begin(size_type index) { return toIterator(bucketBegin(index)); }
     local_iterator end(size_type index) { return toIterator(bucketEnd(index)); }
     const_local_iterator begin(size_type index) const { return bucketBegin(index); }
@@ -207,13 +199,7 @@ public:
     void rehash(size_type count)
     {
         const size_type needed = bucketsNeededFor(size());
-        if (count < needed) count = needed;
-        if (count == 0) {
-            buckets_.clear();
-            return;
-        }
-        count = nextPrime(count);
-        if (count != buckets_.size()) divideOverBuckets(count);
+        divideOverBuckets(nextPrime(count > needed ? count : needed));
     }
 
     // Makes enough buckets for this many elements.
@@ -228,8 +214,7 @@ protected:
           elements_(alloc), buckets_(typename BucketList::allocator_type(alloc))
     { rehash(bucketCount); }
 
-    // Copying the list creates new nodes. The buckets must point to those, so
-    // we cannot just copy the buckets as well.
+    // The copied list has new nodes, so the buckets have to be made again.
     HashTable(const HashTable &other)
         : HashTable(other,
                     AllocTraits::select_on_container_copy_construction(other.get_allocator())) { }
@@ -240,7 +225,6 @@ protected:
           buckets_(typename BucketList::allocator_type(alloc))
     { divideOverBuckets(other.buckets_.size()); }
 
-    // Moving the list keeps the nodes that we had, so here it is no problem.
     HashTable(HashTable &&other)
         : hash_(other.hash_), isEqual_(other.isEqual_), maxLoadFactor_(other.maxLoadFactor_),
           elements_(spectator::move(other.elements_)),
@@ -263,14 +247,8 @@ protected:
         hash_ = other.hash_;
         isEqual_ = other.isEqual_;
         maxLoadFactor_ = other.maxLoadFactor_;
-        buckets_ = BucketList(buckets_.get_allocator());   // No buckets, for now.
         elements_ = other.elements_;
-        try {
-            divideOverBuckets(other.buckets_.size());
-        } catch (...) {
-            elements_.clear();
-            throw;
-        }
+        divideOverBuckets(other.buckets_.size());
         return *this;
     }
 
@@ -298,23 +276,10 @@ protected:
 
     // ---- Inserting ----
     //
-    // The "unique" ones are for unordered_set and unordered_map, where each
-    // key is there at most once. They return the position, and whether it was
-    // really added. The others are for the "multi" versions.
+    // To know its key, we first create the element in a list of its own. We then
+    // move the node over, or let that list destroy it.
 
-    template<typename NewValue>
-    pair<iterator, bool> insertUnique(NewValue &&value)
-    {
-        const_iterator found = findElement(KeyOfValue::get(value));
-        if (found != elements_.end())
-            return pair<iterator, bool>(toIterator(found), false);
-        return emplaceUnique(spectator::forward<NewValue>(value));
-    }
-
-    // We create the element in a list of its own. If it turns out that we want
-    // it, then we move the node over. If not, or if something goes wrong, that
-    // list destroys it.
-
+    // For unordered_set and unordered_map. Also returns whether it was added.
     template<typename... Args>
     pair<iterator, bool> emplaceUnique(Args &&... args)
     {
@@ -327,6 +292,7 @@ protected:
         return pair<iterator, bool>(takeElement(added, found), true);
     }
 
+    // For the "multi" versions.
     template<typename... Args>
     iterator emplaceEqual(Args &&... args)
     {
@@ -336,8 +302,7 @@ protected:
     }
 
 private:
-    // Removes the const from an iterator. That is all right here, because we
-    // only do it if someone has access to a table that is not const.
+    // Removes the const. We only do that for someone whose table is not const.
     static iterator toIterator(const_iterator it) { return iterator(it.node()); }
 
     size_type bucketOf(const key_type &key) const
@@ -350,11 +315,7 @@ private:
     { return spectator::next(bucketBegin(index), buckets_[index].count); }
 
     size_type bucketsNeededFor(size_type elementCount) const
-    {
-        const float needed = static_cast<float>(elementCount) / maxLoadFactor_;
-        const size_type roundedDown = static_cast<size_type>(needed);
-        return static_cast<float>(roundedDown) < needed ? roundedDown + 1 : roundedDown;
-    }
+    { return static_cast<size_type>(elementCount / maxLoadFactor_) + 1; }
 
     const_iterator findElement(const key_type &key) const
     {
@@ -375,16 +336,12 @@ private:
         return it;
     }
 
-    // Takes the only element of another list. If we already have one with an
-    // equal key, then "equal" is its position, and the new one goes before it.
+    // Takes the only element of another list, and puts it before "equal", which is
+    // an element with the same key, or end() if there is none.
     iterator takeElement(ElementList &added, const_iterator equal)
     {
-        // At least double the number of buckets, so that we rarely have to.
-        if (bucketsNeededFor(size() + 1) > buckets_.size()) {
-            const size_type needed = bucketsNeededFor(size() + 1);
-            const size_type doubled = 2 * buckets_.size();
-            divideOverBuckets(nextPrime(needed > doubled ? needed : doubled));
-        }
+        // Make room for twice as many elements, so that we rarely have to.
+        if (bucketsNeededFor(size() + 1) > buckets_.size()) reserve(2 * (size() + 1));
 
         const_iterator element = added.begin();
         Bucket &bucket = buckets_[bucketOf(KeyOfValue::get(*element))];
@@ -408,29 +365,15 @@ private:
     // Makes this many new buckets, and puts every element in the right one.
     void divideOverBuckets(size_type count)
     {
-        if (count == 0) {
-            buckets_.clear();
-            return;
-        }
+        buckets_ = BucketList(count, Bucket(), buckets_.get_allocator());
 
-        // Do everything that can go wrong first: getting memory, and calling
-        // the hash function. After that, nothing can stop us halfway.
-        BucketList newBuckets(count, Bucket(), buckets_.get_allocator());
-        vector<size_type> bucketOfElement;
-        bucketOfElement.reserve(size());
-        for (const Value &value : elements_)
-            bucketOfElement.push_back(hash_(KeyOfValue::get(value)) % count);
-
-        buckets_.swap(newBuckets);
-
-        // Take the elements from back to front, and add each at the front of
-        // its bucket. That way, equal elements stay together and in order.
+        // From back to front, so that equal elements stay together and in order.
         ElementList old(elements_.get_allocator());
         old.splice(old.end(), elements_);
         while (!old.empty()) {
-            Bucket &bucket = buckets_[bucketOfElement.back()];
-            bucketOfElement.pop_back();
-            placeInBucket(bucket, elements_.end(), old, --old.end());
+            const_iterator last = --old.end();
+            Bucket &bucket = buckets_[bucketOf(KeyOfValue::get(*last))];
+            placeInBucket(bucket, elements_.end(), old, last);
         }
     }
 
@@ -441,8 +384,8 @@ private:
     BucketList buckets_;
 };
 
-// Two tables are equal if they have the same elements, in whatever order. For
-// each key, we compare all the elements that have it.
+// Equal if they have the same elements, in any order. We compare the elements
+// key by key.
 template<typename V, typename K, typename H, typename E, typename A, bool C>
 bool operator==(const HashTable<V, K, H, E, A, C> &a, const HashTable<V, K, H, E, A, C> &b)
 {

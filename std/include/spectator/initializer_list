@@ -4,9 +4,7 @@
 
 // <initializer_list>: the type of a list in braces, such as {1, 2, 3}.
 //
-// We cannot write this one ourselves. The language says that a list in braces
-// makes a std::initializer_list, so the compiler insists on the real one. All
-// we do is give it a name in our own namespace.
+// The compiler only makes a std::initializer_list, so we have to use the real one.
 
 #include <initializer_list>
 

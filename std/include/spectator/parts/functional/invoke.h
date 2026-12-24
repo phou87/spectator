@@ -9,12 +9,9 @@
 
 // One way to call everything that can be called.
 //
-// Functions and lambdas are called like f(a, b). But a pointer to a member
-// function needs (object.*f)(b), and if you have a pointer to the object then
-// it is ((*pointer).*f)(b). invokeCallable() accepts all of those, and picks
-// the right one: overloads whose return type does not compile are ignored.
-//
-// function, bind, mem_fn, reference_wrapper and result_of are all built on it.
+// You call a function or a lambda with f(a, b), but a pointer to a member function
+// with (object.*f)(b) or ((*pointer).*f)(b). invokeCallable() accepts all of
+// those. The compiler ignores the overloads whose return type does not compile.
 
 namespace spectator {
 
@@ -36,8 +33,8 @@ auto invokeCallable(Member Class::*function, Pointer &&pointer, Args &&... args)
 -> decltype(((*spectator::forward<Pointer>(pointer)).*function)(spectator::forward<Args>(args)...))
 { return ((*spectator::forward<Pointer>(pointer)).*function)(spectator::forward<Args>(args)...); }
 
-// A member variable of an object. "Calling" it just reads the variable. The
-// enable_if keeps member functions out, because those are handled above.
+// A member variable. "Calling" it reads the variable. The enable_if keeps member
+// functions out.
 template<typename Member, typename Class, typename Object,
          typename = typename enable_if<!is_function<Member>::value>::type>
 auto invokeCallable(Member Class::*variable, Object &&object)
@@ -51,8 +48,7 @@ auto invokeCallable(Member Class::*variable, Pointer &&pointer)
 -> decltype(((*spectator::forward<Pointer>(pointer)).*variable))
 { return (*spectator::forward<Pointer>(pointer)).*variable; }
 
-// result_of<F(A, B)>::type is what you get back from calling an F with an A
-// and a B. (Writing it as F(A, B) is just a compact way to list the types.)
+// result_of<F(A, B)>::type is what you get from calling an F with an A and a B.
 template<typename>
 struct result_of;
 

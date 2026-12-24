@@ -28,9 +28,8 @@ struct RemovePointerSelector<T, U *> {
 template<typename T>
 struct remove_pointer : public RemovePointerSelector<T, typename remove_cv<T>::type> { };
 
-// A pointer to a reference does not exist, so we remove the reference first.
-// There are also no pointers to member function types such as "void() const".
-// Those stay the way they are.
+// A pointer to a reference does not exist, so remove the reference first. Types
+// that cannot have a pointer, such as "void() const", stay the way they are.
 template<typename T, typename = void>
 struct AddPointerHelper {
     typedef T type;
@@ -111,8 +110,7 @@ struct IntegerOfSize {
             long long>::type>::type>::type>::type type;
 };
 
-// Enums, wchar_t, char16_t and char32_t have no signed or unsigned partner of
-// their own, so the general case picks an ordinary integer of the same size.
+// For enums and characters, pick an ordinary integer of the same size.
 template<typename T>
 struct MakeSignedHelper {
     typedef typename IntegerOfSize<sizeof(T)>::type type;
@@ -162,8 +160,8 @@ struct make_unsigned {
 
 // ---- Everything else ----
 
-// What happens to a type when you pass it to a function by value: references
-// and const disappear, and arrays and functions turn into pointers.
+// What a type becomes when you pass it by value: references and const disappear,
+// and arrays and functions turn into pointers.
 template<typename T>
 struct decay {
 private:
@@ -181,8 +179,8 @@ public:
     >::type type;
 };
 
-// A type that all of the given types can be converted to. For two types, we
-// let the ?: operator work it out, since it has the same problem to solve.
+// A type that all of these can be converted to. For two types, the ?: operator
+// knows.
 template<typename... Types>
 struct common_type;
 
@@ -214,8 +212,7 @@ union MostAligned {
     void *pointer;
 };
 
-// A block of raw memory that is big enough, and lined up well enough, to build
-// an object of the given size in later.
+// Raw memory, for building an object of this size in later.
 template<size_t Size, size_t Alignment = alignof(MostAligned)>
 struct aligned_storage {
     struct type {

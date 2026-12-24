@@ -8,18 +8,16 @@
 
 // Answers questions about a pointer, or a class that behaves like a pointer.
 //
-// A pointer class may answer a question itself, by having a certain member
-// type. If it does not, then we fall back on a default. This file does that
-// with a trick that you will see again in allocator_traits.h:
+// Such a class may give an answer itself, with a member type. If not, there is a
+// default. This is how:
 //
-//     1. The general template holds the default answer.
-//     2. A second one is only valid if the class has the member type. When it
-//        is valid it is also more specific, so the compiler prefers it.
+//     1. The general template has the default answer.
+//     2. A second one is only valid if the class has the member type. The
+//        compiler then prefers it, because it is more specific.
 
 namespace spectator {
 
-// Takes SomePointer<T, ...> apart. We can then see that it points to a T, and
-// we can swap in another type to get SomePointer<U, ...>.
+// Takes SomePointer<T, ...> apart, so that we can make SomePointer<U, ...>.
 template<typename Pointer>
 struct TakePointerApart { };
 
@@ -80,9 +78,8 @@ struct pointer_traits {
     template<typename U>
     using rebind = typename RebindPointer<Pointer, U>::type;
 
-    // Makes a pointer to an object. (There are no references to void, so if
-    // the pointer points to void we need some other type here. It does not
-    // matter which, as nobody can call it.)
+    // Makes a pointer to an object. (For a pointer to void, nobody can call this.
+    // But "void &" is an error, so we need some other type.)
     static pointer pointer_to(
         typename conditional<is_void<element_type>::value, char, element_type>::type &object)
     { return Pointer::pointer_to(object); }

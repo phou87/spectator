@@ -16,8 +16,8 @@ namespace spectator {
 template<typename... Types>
 class tuple;
 
-// Pass this to pair's constructor to say "here are two tuples: build first out
-// of the values in one, and second out of the values in the other".
+// Tells the constructor of pair: here are two tuples, so build first out of the
+// values in one, and second out of the values in the other.
 struct piecewise_construct_t { };
 constexpr piecewise_construct_t piecewise_construct = piecewise_construct_t();
 
@@ -34,8 +34,7 @@ struct pair {
 
     pair(const First &a, const Second &b) : first(a), second(b) { }
 
-    // Accepts anything that converts to First and Second, and moves from it if
-    // possible. The enable_if makes sure this is only used when that works.
+    // Accepts anything that converts to First and Second.
     template<typename U, typename V, typename = typename enable_if<
         is_convertible<U, First>::value && is_convertible<V, Second>::value>::type>
     pair(U &&a, V &&b)
@@ -44,8 +43,7 @@ struct pair {
     pair(const pair &) = default;
     pair(pair &&) = default;
 
-    // From a pair of other types, such as pair<int, const char *> to
-    // pair<long, string>.
+    // From a pair of other types, such as pair<int, const char *>.
     template<typename U, typename V, typename = typename enable_if<
         is_convertible<const U &, First>::value &&
         is_convertible<const V &, Second>::value>::type>
@@ -94,8 +92,7 @@ struct pair {
 
     void swap(pair &other)
     {
-        // Inside this function, "swap" would mean the one we are writing. This
-        // line makes the general swap visible again.
+        // Otherwise "swap" would only mean the function that we are in.
         using spectator::swap;
         swap(first, other.first);
         swap(second, other.second);
@@ -149,8 +146,7 @@ bool operator>=(const pair<First, Second> &a, const pair<First, Second> &b)
 template<typename T>
 class reference_wrapper;
 
-// The type that make_pair and make_tuple store for a given argument. That is
-// the plain type, except that ref(x) is stored as a real reference to x.
+// What make_pair and make_tuple store: the plain type, but a reference for ref(x).
 template<typename T>
 struct UnwrapReference {
     typedef T type;

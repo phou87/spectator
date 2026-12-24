@@ -4,16 +4,11 @@
 
 // <forward_list>: a chain of elements, in which each only knows the next one.
 //
-// It is a list that you can only walk through in one direction. That saves
-// memory, since each node has one pointer instead of two:
-//
 //     head_ --> [ A ] --> [ B ] --> [ C ] --> nullptr
 //
-// To insert or remove a node, you must change the node before it. But from a
-// node, there is no way back to the one before! That is why the functions here
-// work on what comes AFTER a position: insert_after, erase_after. To add at
-// the front you need a position before the first element. This is what
-// before_begin() is for.
+// To insert or remove a node, you change the node before it, and there is no way
+// to go back to that one. So the functions here work on what comes AFTER a
+// position. before_begin() is the position before the first element.
 
 #include "initializer_list"
 #include "parts/algorithm/compare_ranges.h"
@@ -39,7 +34,7 @@ struct ForwardListNodeBase {
 
 template<typename T>
 struct ForwardListNode : public ForwardListNodeBase {
-    union { T value; };   // See parts/memory/node_maker.h for why it is in a union.
+    union { T value; };   // See node_maker.h for the union.
 
     ForwardListNode() { }
     ~ForwardListNode() { }
@@ -57,7 +52,7 @@ public:
     ForwardListIterator() : node_(nullptr) { }
     explicit ForwardListIterator(ForwardListNodeBase *node) : node_(node) { }
 
-    // You can turn an iterator into a const_iterator, but not the reverse.
+    // An iterator converts to a const_iterator.
     operator ForwardListIterator<T, true>() const { return ForwardListIterator<T, true>(node_); }
 
     reference operator*() const { return static_cast<ForwardListNode<T> *>(node_)->value; }
@@ -212,26 +207,29 @@ public:
 
     // ---- Size and front ----
     //
-    // There is no size(), because we would have to count the elements each
-    // time. The standard left it out on purpose, so that you do not call it
-    // without realizing how slow it is.
+    // There is no size(), because it would have to count the elements each time.
 
     size_type max_size() const noexcept { return NodeAllocTraits::max_size(alloc_); }
     bool empty() const noexcept { return head_.next == nullptr; }
 
     void resize(size_type count)
     {
-        iterator last = skipUpTo(count);
+        iterator last = before_begin();
+        for (; count > 0; --count) {
+            if (last.node()->next == nullptr) emplace_after(last);
+            ++last;
+        }
         erase_after(last, end());
-        for (; count > 0; --count)
-            last = emplace_after(last);
     }
 
     void resize(size_type count, const T &value)
     {
-        iterator last = skipUpTo(count);
+        iterator last = before_begin();
+        for (; count > 0; --count) {
+            if (last.node()->next == nullptr) emplace_after(last, value);
+            ++last;
+        }
         erase_after(last, end());
-        insert_after(last, count, value);
     }
 
     reference front() { return *begin(); }
@@ -242,7 +240,7 @@ public:
     template<typename... Args>
     iterator emplace_after(const_iterator position, Args &&... args)
     {
-        Node *node = Maker::create(alloc_, spectator::forward<Args>(args)...);
+        Node *node = Maker::create(alloc_, spectator::forward<Args>(args)...).release();
         node->next = position.node()->next;
         position.node()->next = node;
         return iterator(node);
@@ -261,9 +259,8 @@ public:
     iterator insert_after(const_iterator position, T &&value)
     { return emplace_after(position, spectator::move(value)); }
 
-    // To add many, first make a separate list. If something goes wrong
-    // halfway, then this list has not been changed. These return the position
-    // of the last element that was added.
+    // To add many, first make a separate list. If something throws halfway, then
+    // this list has not changed. These return the position of the last new element.
 
     iterator insert_after(const_iterator position, size_type count, const T &value)
     {
@@ -298,7 +295,7 @@ public:
         return iterator(position.node()->next);
     }
 
-    // Removes everything between these two, but not those two themselves.
+    // Removes everything between these two positions.
     iterator erase_after(const_iterator position, const_iterator last)
     {
         while (position.node()->next != last.node())
@@ -312,8 +309,7 @@ public:
     template<typename Predicate>
     void remove_if(Predicate test)
     {
-        // Do not destroy them right away, but collect them in another list.
-        // The test may be using a value that is in one of these elements.
+        // Collect them first, because the test may use a value that is in one of them.
         forward_list removed(get_allocator());
         iterator previous = before_begin();
         while (previous.node()->next != nullptr) {
@@ -344,7 +340,6 @@ public:
 
     // ---- Moving nodes from one list to another, without copying ----
 
-    // Everything in the other list.
     void splice_after(const_iterator position, forward_list &other)
     { splice_after(position, other, other.before_begin(), other.end()); }
 
@@ -356,7 +351,7 @@ public:
         splice_after(position, other, it, spectator::next(moved));
     }
 
-    // Everything between "first" and "last", but not those two themselves.
+    // Everything between "first" and "last".
     void splice_after(const_iterator position, forward_list &,
                       const_iterator first, const_iterator last)
     {
@@ -384,8 +379,7 @@ public:
 
     // ---- Changing the order ----
 
-    // Joins two sorted lists into one. If two elements are equal, then the one
-    // that was in this list goes first.
+    // Joins two sorted lists. Of equal elements, the ones in this list go first.
     template<typename Compare>
     void merge(forward_list &other, Compare isLess)
     {
@@ -397,7 +391,7 @@ public:
                 splice_after(previous, other, other.before_begin());
             ++previous;
         }
-        splice_after(previous, other);   // Whatever is left over goes at the end.
+        splice_after(previous, other);
     }
 
     void merge(forward_list &other) { merge(other, LessThan()); }
@@ -407,14 +401,13 @@ public:
 
     void merge(forward_list &&other) { merge(other, LessThan()); }
 
-    // Merge sort: see sort() in <list>.
+    // Merge sort: sort each half, then merge the halves.
     template<typename Compare>
     void sort(Compare isLess)
     {
         const size_type count = spectator::distance(begin(), end());
         if (count < 2) return;
 
-        // Cut the chain in the middle. The second half goes to a new list.
         forward_list half(get_allocator());
         iterator lastOfFirstHalf = spectator::next(before_begin(), count / 2);
         half.splice_after(half.before_begin(), *this, lastOfFirstHalf, end());
@@ -423,7 +416,7 @@ public:
             half.sort(isLess);
             merge(half, isLess);
         } catch (...) {
-            // Do not lose any elements if comparing them went wrong.
+            // Comparing threw an exception. Do not lose any elements.
             splice_after(before_begin(), half);
             throw;
         }
@@ -431,7 +424,7 @@ public:
 
     void sort() { sort(LessThan()); }
 
-    // Takes nodes from the front one by one, and stacks them up in a new list.
+    // Takes nodes from the front, and stacks them up in a new list.
     void reverse() noexcept
     {
         ForwardListNodeBase *reversed = nullptr;
@@ -452,16 +445,6 @@ public:
     }
 
 private:
-    // Goes forward by "count" elements, or to the last element if there are
-    // fewer. Afterwards, "count" is the number of elements that were missing.
-    iterator skipUpTo(size_type &count) noexcept
-    {
-        iterator it = before_begin();
-        for (; count > 0 && it.node()->next != nullptr; --count)
-            ++it;
-        return it;
-    }
-
     // Takes all nodes from another list, in which "last" is the last one.
     iterator takeAllAfter(const_iterator position, forward_list &other, iterator last) noexcept
     {
@@ -482,7 +465,7 @@ private:
     }
 
     NodeAlloc alloc_;
-    ForwardListNodeBase head_;   // Not an element. It only holds the first pointer.
+    ForwardListNodeBase head_;   // Not an element.
 };
 
 template<typename T, typename Alloc>
@@ -494,7 +477,7 @@ void swap(forward_list<T, Alloc> &a, forward_list<T, Alloc> &b)
 template<typename T, typename Alloc>
 bool operator==(const forward_list<T, Alloc> &a, const forward_list<T, Alloc> &b)
 {
-    // We do not know the sizes, so we have to check that both end together.
+    // There is no size(), so check that both end together.
     typename forward_list<T, Alloc>::const_iterator itA = a.begin();
     typename forward_list<T, Alloc>::const_iterator itB = b.begin();
     for (; itA != a.end() && itB != b.end(); ++itA, ++itB)
@@ -522,6 +505,7 @@ bool operator<=(const forward_list<T, Alloc> &a, const forward_list<T, Alloc> &b
 template<typename T, typename Alloc>
 bool operator>=(const forward_list<T, Alloc> &a, const forward_list<T, Alloc> &b)
 { return !(a < b); }
+
 } // close namespace spectator
 
 #endif

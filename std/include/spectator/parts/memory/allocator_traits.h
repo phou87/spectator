@@ -10,10 +10,8 @@
 #include "../utility/swap.h"
 #include "pointer_traits.h"
 
-// You can write your own allocator, and it only has to have three things:
-// value_type, allocate() and deallocate(). It may have more, but if it does
-// not then allocator_traits fills in the rest. Containers never talk to an
-// allocator directly. They always go through here.
+// An allocator only has to have value_type, allocate() and deallocate(). This
+// fills in the rest, so containers always go through allocator_traits.
 
 namespace spectator {
 
@@ -83,8 +81,8 @@ struct SizeTypeOf<Alloc, typename VoidType<typename Alloc::size_type>::type> {
     typedef typename Alloc::size_type type;
 };
 
-// When you assign one container to another, should the allocator be copied as
-// well? What about when you move or swap them? By default, it stays put.
+// Should the allocator go along when a container is copied, moved or swapped? By
+// default, it does not.
 
 template<typename Alloc, typename = void>
 struct PropagateOnCopy : public false_type { };
@@ -110,8 +108,8 @@ struct PropagateOnSwap<Alloc, typename VoidType<
     typename Alloc::propagate_on_container_swap>::type>
     : public Alloc::propagate_on_container_swap { };
 
-// The same allocator, but for objects of type U. By default, we take
-// SomeAllocator<T, ...> and turn it into SomeAllocator<U, ...>.
+// The same allocator, but for objects of type U. By default, SomeAllocator<T, ...>
+// becomes SomeAllocator<U, ...>.
 
 template<typename Alloc, typename U>
 struct ReplaceFirstArgument { };
@@ -133,13 +131,9 @@ struct RebindAllocator<Alloc, U, typename VoidType<
 
 // ---- Member functions: use the one in the allocator, or else a default ----
 //
-// Each of these has two overloads. The return type of the first one,
-// decltype(...), only makes sense if the allocator has the function that we
-// want. If it does not, the compiler skips that overload.
-//
-// But what if it does? Then both would work. That is what the first parameter
-// is for. We always pass a 0, which is an int. The first overload takes an
-// int, so it is a better match than the second one, which takes a long.
+// Each has two overloads. The first is skipped if the allocator does not have the
+// function. If it does, both would work, but we pass 0, and the "int" of the
+// first is a better match for that than the "long" of the second.
 
 template<typename Alloc, typename Size, typename Hint>
 auto allocateWithHint(int, Alloc &a, Size count, Hint hint)
@@ -234,17 +228,17 @@ struct allocator_traits {
     static size_type max_size(const Alloc &a)
     { return maxSizeOf<size_type>(0, a); }
 
-    // Which allocator should a copy of a container get?
+    // The allocator for a copy of a container.
     static Alloc select_on_container_copy_construction(const Alloc &a)
     { return selectForCopy(0, a); }
 };
 
 // ---- Helpers for containers ----
 
-// When a container is copied to, moved to or swapped, these replace its
-// allocator too, but only if the allocator wants that. The last parameter is a
-// true_type or false_type. It is needed because an allocator that never gets
-// assigned is allowed not to have an operator= at all.
+// ---- Helpers for containers ----
+//
+// These replace the allocator, but only if the last argument is a true_type. An
+// allocator that is never assigned does not need to have an operator=.
 
 template<typename Alloc>
 void copyAllocator(Alloc &to, const Alloc &from, true_type)

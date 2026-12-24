@@ -4,8 +4,7 @@
 
 // <deque>: like a vector, but you can also add at the front quickly.
 //
-// Instead of one big block, the elements are in many small blocks. All blocks
-// have the same size. A separate list, blocks_, says where each block is:
+// The elements are in small blocks of the same size. blocks_ says where each is:
 //
 //     blocks_:  [ | ][ | ][ | ]
 //                 |    |    |
@@ -13,13 +12,9 @@
 //                 |    +-------> [ c ][ d ][ e ][ f ]
 //                 +------------> [   ][   ][ a ][ b ]
 //
-// Number all of the places from left to right, starting at 0. The elements
-// begin at place number start_, which is 2 in this picture. From that, we can
-// calculate where element number i is: it is at place start_ + i. Divide by
-// the block size to get the block, and the remainder is the place within it.
-//
-// When we run out of blocks, only the list of blocks has to be rearranged. The
-// elements themselves never move.
+// Number the places from left to right. Element i is at place start_ + i (here,
+// start_ is 2). Divide that by the block size to get the block, and the remainder
+// is the place in it. Adding a block never moves the elements.
 
 #include "initializer_list"
 #include "stdexcept"
@@ -39,13 +34,9 @@
 
 namespace spectator {
 
-// How many elements go in one block? For small types we use about 512 bytes
-// per block, and for big types at least 8 elements.
-template<typename T>
-struct DequeBlockSize
-    : public integral_constant<size_t, (sizeof(T) < 64 ? 512 / sizeof(T) : 8)> { };
+constexpr size_t DEQUE_BLOCK_SIZE = 16;   // In elements.
 
-// Points to an element, by remembering the list of blocks and a place number.
+// Points to an element, by its place number.
 template<typename T, bool IsConst>
 class DequeIterator {
 public:
@@ -58,11 +49,11 @@ public:
     DequeIterator() : blocks_(nullptr), place_(0) { }
     DequeIterator(T *const *blocks, size_t place) : blocks_(blocks), place_(place) { }
 
-    // You can turn an iterator into a const_iterator, but not the reverse.
+    // An iterator converts to a const_iterator.
     operator DequeIterator<T, true>() const { return DequeIterator<T, true>(blocks_, place_); }
 
     reference operator*() const
-    { return blocks_[place_ / DequeBlockSize<T>::value][place_ % DequeBlockSize<T>::value]; }
+    { return blocks_[place_ / DEQUE_BLOCK_SIZE][place_ % DEQUE_BLOCK_SIZE]; }
 
     pointer operator->() const { return spectator::addressof(**this); }
     reference operator[](difference_type n) const { return *(*this + n); }
@@ -86,7 +77,7 @@ private:
     size_t place_;
 };
 
-// Comparing works between const and non-const ones too.
+// These also work between an iterator and a const_iterator.
 
 template<typename T, bool A, bool B>
 ptrdiff_t operator-(const DequeIterator<T, A> &a, const DequeIterator<T, B> &b)
@@ -184,15 +175,11 @@ public:
     {
         if (this == &other) return *this;
 
-        typedef typename AllocTraits::propagate_on_container_copy_assignment Propagate;
-        if (Propagate::value && !(alloc_ == other.alloc_)) {
-            releaseMemory();
-            // The list of blocks has the same kind of allocator, and it has to
-            // follow. An empty list is easy to copy.
-            blocks_ = BlockList(BlockListAlloc(other.alloc_));
-        }
-        copyAllocator(alloc_, other.alloc_, Propagate());
-        assign(other.begin(), other.end());
+        releaseMemory();
+        blocks_ = BlockList(BlockListAlloc(other.alloc_));
+        copyAllocator(alloc_, other.alloc_,
+                      typename AllocTraits::propagate_on_container_copy_assignment());
+        insert(end(), other.begin(), other.end());
         return *this;
     }
 
@@ -223,7 +210,7 @@ public:
 
     void assign(size_type count, const T &value)
     {
-        T copy(value);   // In case the value is one of our own elements.
+        T copy(value);   // The value may be one of our own elements.
         clear();
         insert(end(), count, copy);
     }
@@ -277,23 +264,12 @@ public:
         if (size_ < count) insert(end(), count - size_, value);
     }
 
-    // Gives back the blocks that have no elements in them.
+    // Moves everything to a new deque, which has no unused blocks at the front.
     void shrink_to_fit()
     {
-        if (size_ == 0) {
-            releaseMemory();
-            return;
-        }
-
-        const size_type firstUsed = start_ / BLOCK_SIZE;
-        const size_type endUsed = (start_ + size_ - 1) / BLOCK_SIZE + 1;
-        for (size_type i = 0; i < blocks_.size(); ++i)
-            if (i < firstUsed || i >= endUsed)
-                releaseBlock(blocks_[i]);
-        blocks_.erase(blocks_.begin() + endUsed, blocks_.end());
-        blocks_.erase(blocks_.begin(), blocks_.begin() + firstUsed);
-        start_ -= firstUsed * BLOCK_SIZE;
-        blocks_.shrink_to_fit();
+        deque other(alloc_);
+        other.moveElementsFrom(*this);
+        swapMemory(other);
     }
 
     // ---- Looking at elements ----
@@ -323,7 +299,7 @@ public:
     template<typename... Args>
     void emplace_back(Args &&... args)
     {
-        if (start_ + size_ == blocks_.size() * BLOCK_SIZE) makeRoomAtBack();
+        if (start_ + size_ == blocks_.size() * DEQUE_BLOCK_SIZE) makeRoomAtBack();
         AllocTraits::construct(alloc_, addressOfPlace(start_ + size_),
                                spectator::forward<Args>(args)...);
         ++size_;
@@ -359,8 +335,8 @@ public:
 
     // ---- Adding in the middle ----
     //
-    // As in vector, we add at the end and then rotate the new elements into
-    // place. A single element can go to the front instead, if that is closer.
+    // As in vector: add at an end, and rotate into place. For a single element we
+    // pick the closest end.
 
     template<typename... Args>
     iterator emplace(const_iterator position, Args &&... args)
@@ -412,8 +388,7 @@ public:
     iterator erase(const_iterator position)
     { return erase(position, position + 1); }
 
-    // We can close the gap from either side. Choose the one where the fewest
-    // elements have to move.
+    // Closes the gap from the side where the fewest elements have to move.
     iterator erase(const_iterator first, const_iterator last)
     {
         const size_type index = first - begin();
@@ -446,8 +421,6 @@ public:
 private:
     typedef vector<T *, BlockListAlloc> BlockList;
 
-    static constexpr size_type BLOCK_SIZE = DequeBlockSize<T>::value;
-
     void swapMemory(deque &other)
     {
         blocks_.swap(other.blocks_);
@@ -462,39 +435,33 @@ private:
         other.clear();
     }
 
-    // Blocks are only created once we need them. Until then, they are null.
+    // A block is null until we first need it.
     T *addressOfPlace(size_type place)
     {
-        T *&block = blocks_[place / BLOCK_SIZE];
-        if (block == nullptr) block = AllocTraits::allocate(alloc_, BLOCK_SIZE);
-        return block + place % BLOCK_SIZE;
-    }
-
-    void releaseBlock(T *block) noexcept
-    {
-        if (block != nullptr) AllocTraits::deallocate(alloc_, block, BLOCK_SIZE);
+        T *&block = blocks_[place / DEQUE_BLOCK_SIZE];
+        if (block == nullptr) block = AllocTraits::allocate(alloc_, DEQUE_BLOCK_SIZE);
+        return block + place % DEQUE_BLOCK_SIZE;
     }
 
     void releaseMemory() noexcept
     {
         clear();
         for (T *block : blocks_)
-            releaseBlock(block);
+            if (block != nullptr) AllocTraits::deallocate(alloc_, block, DEQUE_BLOCK_SIZE);
         blocks_.clear();
         start_ = 0;
     }
 
-    // Think of a queue, where you add at the back and remove from the front.
-    // The elements then slowly move to the right, leaving empty blocks behind.
-    // So before making the list longer, see if there are blocks that we can
-    // take from one end and put at the other.
+    // If you add at the back and remove at the front, the elements slowly move to
+    // the right. So when we run out of blocks at one end, first see if there are
+    // plenty of unused ones at the other end.
 
     void makeRoomAtBack()
     {
-        const size_type unused = start_ / BLOCK_SIZE;
+        const size_type unused = start_ / DEQUE_BLOCK_SIZE;
         if (unused > blocks_.size() / 2) {
             spectator::rotate(blocks_.begin(), blocks_.begin() + unused, blocks_.end());
-            start_ -= unused * BLOCK_SIZE;
+            start_ -= unused * DEQUE_BLOCK_SIZE;
         } else {
             blocks_.resize(2 * blocks_.size() + 1, nullptr);
         }
@@ -502,7 +469,7 @@ private:
 
     void makeRoomAtFront()
     {
-        const size_type used = (start_ + size_ + BLOCK_SIZE - 1) / BLOCK_SIZE;
+        const size_type used = (start_ + size_ + DEQUE_BLOCK_SIZE - 1) / DEQUE_BLOCK_SIZE;
         size_type added = blocks_.size() - used;
         if (added > blocks_.size() / 2) {
             spectator::rotate(blocks_.begin(), blocks_.begin() + used, blocks_.end());
@@ -510,7 +477,7 @@ private:
             added = blocks_.size() + 1;
             blocks_.insert(blocks_.begin(), added, nullptr);
         }
-        start_ += added * BLOCK_SIZE;
+        start_ += added * DEQUE_BLOCK_SIZE;
     }
 
     Alloc alloc_;
@@ -518,9 +485,6 @@ private:
     size_type start_;
     size_type size_;
 };
-
-template<typename T, typename Alloc>
-constexpr typename deque<T, Alloc>::size_type deque<T, Alloc>::BLOCK_SIZE;
 
 template<typename T, typename Alloc>
 void swap(deque<T, Alloc> &a, deque<T, Alloc> &b)
@@ -551,6 +515,7 @@ bool operator<=(const deque<T, Alloc> &a, const deque<T, Alloc> &b)
 template<typename T, typename Alloc>
 bool operator>=(const deque<T, Alloc> &a, const deque<T, Alloc> &b)
 { return !(a < b); }
+
 } // close namespace spectator
 
 #endif

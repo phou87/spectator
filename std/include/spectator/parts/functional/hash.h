@@ -7,38 +7,27 @@
 
 namespace spectator {
 
-// Turns a value into a number, for use in unordered_map and unordered_set.
+// Turns a value into a number, for unordered_map and unordered_set.
 //
-// There is only one rule: equal values must give equal numbers. Different
-// values should give different numbers as much as possible, but do not have to.
+// Equal values must give equal numbers. Different values should give different
+// numbers as much as possible, but do not have to.
 //
 // To use your own class as a key, write a specialization of hash for it.
 template<typename T>
 struct hash;
 
-// ---- Turning a series of bytes into one number ----
-
-// This method is called FNV-1a. The multiplication spreads the effect of each
-// byte over the entire number. The two constants were chosen by its inventors,
-// because they turned out to give few collisions.
 inline size_t hashBytes(const void *data, size_t length) noexcept
 {
     const unsigned char *bytes = static_cast<const unsigned char *>(data);
-    unsigned long long result = 14695981039346656037ULL;
-    for (size_t i = 0; i < length; ++i) {
-        result ^= bytes[i];
-        result *= 1099511628211ULL;
-    }
-    return static_cast<size_t>(result);
+    size_t result = 0;
+    for (size_t i = 0; i < length; ++i)
+        result = 31 * result + bytes[i];
+    return result;
 }
-
-// Mixes another hash into the one that you have so far.
-inline size_t combineHashes(size_t soFar, size_t next) noexcept
-{ return soFar * 31 + next; }
 
 // ---- Built-in types ----
 
-// A whole number is already a number, so there is nothing to do.
+// A whole number is already a number.
 template<typename T>
 struct HashOfInteger {
     typedef T argument_type;
@@ -62,7 +51,7 @@ template<> struct hash<unsigned long>      : public HashOfInteger<unsigned long>
 template<> struct hash<long long>          : public HashOfInteger<long long> { };
 template<> struct hash<unsigned long long> : public HashOfInteger<unsigned long long> { };
 
-// Zero needs special care. 0.0 and -0.0 are equal, but their bytes differ.
+// 0.0 and -0.0 are equal, but their bytes differ.
 template<>
 struct hash<float> {
     typedef float argument_type;
@@ -79,9 +68,7 @@ struct hash<double> {
     { return value == 0 ? 0 : hashBytes(&value, sizeof(value)); }
 };
 
-// Some of the bytes of a long double are often unused, and can contain
-// anything. A double has no such gaps, so we use that. It is less precise, so
-// some values that are nearly the same will get the same hash, but that's OK.
+// A long double can have unused bytes that contain anything. A double has none.
 template<>
 struct hash<long double> {
     typedef long double argument_type;

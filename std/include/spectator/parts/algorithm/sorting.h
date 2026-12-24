@@ -9,6 +9,7 @@
 #include "../utility/move_forward.h"
 #include "heap.h"
 #include "modifying.h"
+#include "partitioning.h"
 #include "sorted_ranges.h"
 
 namespace spectator {
@@ -41,106 +42,14 @@ bool is_sorted(Iterator first, Iterator last)
 
 // ---- sort ----
 //
-// This combines three ways of sorting, to get the best of each:
-//
-//   quicksort        The fastest in practice, but very slow on unlucky input.
-//   heap sort        A bit slower, but never unlucky. It is our safety net.
-//   insertion sort   The fastest when there are only a few elements.
-//
-// The combination is called introsort.
-
-// Insertion sort: the way you sort playing cards in your hand. Take the next
-// card, shift the bigger ones over to make room, and put it in the gap.
-template<typename Iterator, typename Compare>
-void insertionSort(Iterator first, Iterator last, Compare &isLess)
-{
-    if (first == last) return;
-
-    for (Iterator current = first + 1; current != last; ++current) {
-        typename iterator_traits<Iterator>::value_type value = spectator::move(*current);
-        Iterator gap = current;
-        while (gap != first && isLess(value, *(gap - 1))) {
-            *gap = spectator::move(*(gap - 1));
-            --gap;
-        }
-        *gap = spectator::move(value);
-    }
-}
-
-// The step that makes quicksort work. Choose one element, called the pivot.
-// Put everything smaller to its left, and everything larger to its right.
-// The pivot is then in its final place, and we return where that is.
-template<typename Iterator, typename Compare>
-Iterator partitionAroundPivot(Iterator first, Iterator last, Compare &isLess)
-{
-    // The best pivot is the median, but that is too much work to find. We take
-    // the middle one out of three elements, and keep it at the front for now.
-    Iterator middle = first + (last - first) / 2;
-    Iterator back = last - 1;
-    if (isLess(*middle, *first)) spectator::iter_swap(middle, first);
-    if (isLess(*back, *middle)) spectator::iter_swap(back, middle);
-    if (isLess(*middle, *first)) spectator::iter_swap(middle, first);
-    spectator::iter_swap(first, middle);
-
-    // Everything before "left" is on the correct side, and so is everything
-    // from "right" onwards. Work inwards from both ends until they meet.
-    Iterator left = first + 1;
-    Iterator right = last;
-    while (true) {
-        while (left < right && isLess(*left, *first)) ++left;
-        while (left < right && isLess(*first, *(right - 1))) --right;
-
-        // Both are stuck on an element that is on the wrong side. (Or on one
-        // that is equal to the pivot. Those are fine on either side.)
-        if (right - left < 2) break;
-        spectator::iter_swap(left, right - 1);
-        ++left;
-        --right;
-    }
-
-    // If one element is left over, then it equals the pivot.
-    if (left < right) ++left;
-
-    // Put the pivot between the two groups.
-    spectator::iter_swap(first, left - 1);
-    return left - 1;
-}
-
-template<typename Iterator, typename Compare>
-void introSort(Iterator first, Iterator last, int splitsAllowed, Compare &isLess)
-{
-    const int fewElements = 16;
-
-    while (last - first > fewElements) {
-        if (splitsAllowed == 0) {
-            // Too many splits means that they have been very uneven. Stop
-            // gambling, and use the method that is never slow.
-            spectator::make_heap(first, last, isLess);
-            spectator::sort_heap(first, last, isLess);
-            return;
-        }
-        --splitsAllowed;
-
-        // Sort the right side with a new call, then go around the loop again
-        // to do the left side.
-        Iterator pivot = partitionAroundPivot(first, last, isLess);
-        introSort(pivot + 1, last, splitsAllowed, isLess);
-        last = pivot;
-    }
-    insertionSort(first, last, isLess);
-}
-
+// Heap sort: make a heap, then keep taking out the largest. (See heap.h.) Real
+// libraries mostly use quicksort, which is faster, but needs a safety net because it
+// is very slow on unlucky input.
 template<typename Iterator, typename Compare>
 void sort(Iterator first, Iterator last, Compare isLess)
 {
-    // If every split were perfectly even, we would need log2(length) of them.
-    // We allow twice that many.
-    int splitsAllowed = 0;
-    for (typename iterator_traits<Iterator>::difference_type length = last - first;
-         length > 1; length /= 2)
-        splitsAllowed += 2;
-
-    introSort(first, last, splitsAllowed, isLess);
+    spectator::make_heap(first, last, isLess);
+    spectator::sort_heap(first, last, isLess);
 }
 
 template<typename Iterator>
@@ -149,8 +58,8 @@ void sort(Iterator first, Iterator last)
 
 // ---- stable_sort: elements that are equal keep their original order ----
 
-// Joins two sorted halves that are next to each other. The left half has to
-// move out of the way first, so that there is space to put the results.
+// Joins two sorted halves that are next to each other. The left half moves out
+// of the way first, to make space for the results.
 template<typename Iterator, typename Compare>
 void inplace_merge(Iterator first, Iterator middle, Iterator last, Compare isLess)
 {
@@ -163,8 +72,7 @@ void inplace_merge(Iterator first, Iterator middle, Iterator last, Compare isLes
     Iterator out = first;
 
     while (fromLeft != left.end() && fromRight != last) {
-        // Only take from the right if it is really smaller. When they are
-        // equal the left one goes first, and that is what makes it stable.
+        // If they are equal, the left one goes first. That makes it stable.
         if (isLess(*fromRight, *fromLeft)) {
             *out = spectator::move(*fromRight);
             ++fromRight;
@@ -187,11 +95,7 @@ void inplace_merge(Iterator first, Iterator middle, Iterator last)
 template<typename Iterator, typename Compare>
 void stable_sort(Iterator first, Iterator last, Compare isLess)
 {
-    const int fewElements = 16;
-    if (last - first <= fewElements) {
-        insertionSort(first, last, isLess);
-        return;
-    }
+    if (last - first < 2) return;
 
     Iterator middle = first + (last - first) / 2;
     spectator::stable_sort(first, middle, isLess);
@@ -205,21 +109,20 @@ void stable_sort(Iterator first, Iterator last)
 
 // ---- Sorting only a part ----
 
-// Puts the smallest elements, in order, in [first, middle). The rest end up
-// after that, in no particular order.
+// Puts the smallest elements, in order, in [first, middle). The rest go after
+// that, in no particular order.
 template<typename Iterator, typename Compare>
 void partial_sort(Iterator first, Iterator middle, Iterator last, Compare isLess)
 {
     if (first == middle) return;
 
-    // Keep the best elements so far in a heap. Its top is the worst of those,
-    // so when something better comes along, that is the one to throw out.
+    // The heap has the smallest elements so far. Its top is the largest of those, so
+    // when something smaller comes along, throw out the top.
     spectator::make_heap(first, middle, isLess);
     for (Iterator it = middle; it != last; ++it) {
         if (isLess(*it, *first)) {
             spectator::iter_swap(it, first);
-            typename iterator_traits<Iterator>::difference_type top = 0;
-            siftDown(first, middle - first, top, isLess);
+            siftDown(first, middle - first, 0, isLess);
         }
     }
     spectator::sort_heap(first, middle, isLess);
@@ -243,8 +146,7 @@ OutIterator partial_sort_copy(Iterator first, Iterator last,
     for (; first != last; ++first) {
         if (isLess(*first, *firstOut)) {
             *firstOut = *first;
-            typename iterator_traits<OutIterator>::difference_type top = 0;
-            siftDown(firstOut, out - firstOut, top, isLess);
+            siftDown(firstOut, out - firstOut, 0, isLess);
         }
     }
     spectator::sort_heap(firstOut, out, isLess);
@@ -259,20 +161,31 @@ OutIterator partial_sort_copy(Iterator first, Iterator last,
 // Puts the right element at position "nth": the one that would be there if
 // everything were sorted. Smaller ones go before it, and larger ones after.
 //
-// This is quicksort, except that we only continue on the side that has nth.
+// Choose an element, called the pivot, and make three groups:
+//
+//     [ smaller than the pivot | equal to the pivot | larger than the pivot ]
+//
+// Then continue with the group that has nth.
 template<typename Iterator, typename Compare>
 void nth_element(Iterator first, Iterator nth, Iterator last, Compare isLess)
 {
-    if (nth == last) return;
+    typedef typename iterator_traits<Iterator>::reference Reference;
 
-    const int fewElements = 16;
-    while (last - first > fewElements) {
-        Iterator pivot = partitionAroundPivot(first, last, isLess);
-        if (pivot == nth) return;
-        if (pivot < nth) first = pivot + 1;
-        else last = pivot;
+    while (last - first > 1) {
+        // Any element will do as the pivot. (But the middle one is a bad choice if the
+        // elements go up and then down.) Keep it at the front for now.
+        spectator::iter_swap(first, first + (last - first) / 3);
+        Iterator equal = spectator::partition(first + 1, last,
+            [&](Reference element) { return isLess(element, *first); });
+        Iterator larger = spectator::partition(equal, last,
+            [&](Reference element) { return !isLess(*first, element); });
+        --equal;
+        spectator::iter_swap(first, equal);
+
+        if (nth < equal) last = equal;
+        else if (nth < larger) return;
+        else first = larger;
     }
-    insertionSort(first, last, isLess);
 }
 
 template<typename Iterator>

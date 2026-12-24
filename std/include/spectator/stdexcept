@@ -6,13 +6,12 @@
 
 #include <exception>
 #include "parts/throw_errors.h"
-#include "string"
+#include "parts/string/basic_string.h"
 
 namespace spectator {
 
 // The base class of all standard exceptions. We use the real one, because the
-// language itself throws exceptions that inherit from it. That way, you can
-// catch those and ours with the same "catch (const std::exception &)".
+// language itself throws exceptions that inherit from it.
 using ::std::exception;
 
 // ---- logic_error: a mistake in the program, which could have been avoided ----

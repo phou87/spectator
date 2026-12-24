@@ -10,8 +10,8 @@
 
 // Copying, filling, replacing, removing and reordering.
 //
-// Functions that write to an "out" iterator return the position just past the
-// last thing that they wrote.
+// The ones with an "out" iterator return the position after the last thing that they
+// wrote.
 
 namespace spectator {
 
@@ -28,16 +28,8 @@ OutIterator copy(Iterator first, Iterator last, OutIterator out)
 template<typename Iterator, typename Size, typename OutIterator>
 OutIterator copy_n(Iterator first, Size count, OutIterator out)
 {
-    if (count <= 0) return out;
-
-    *out = *first;
-    ++out;
-    // Stepping only when there is more to copy matters for iterators that
-    // read from somewhere, because each step would use up one more item.
-    for (--count; count > 0; --count, ++out) {
-        ++first;
+    for (; count > 0; --count, ++first, ++out)
         *out = *first;
-    }
     return out;
 }
 
@@ -55,8 +47,8 @@ OutIterator copy_if(Iterator first, Iterator last, OutIterator out, Predicate te
 
 // Copies starting from the back. Here "lastOut" is the END of the destination.
 //
-// You need this when the destination overlaps the source and is further along.
-// Copying from the front would overwrite elements before they were copied.
+// Use this to move elements further along in the same range. From the front, you
+// would overwrite elements before they were copied.
 template<typename Iterator, typename OutIterator>
 OutIterator copy_backward(Iterator first, Iterator last, OutIterator lastOut)
 {
@@ -65,8 +57,7 @@ OutIterator copy_backward(Iterator first, Iterator last, OutIterator lastOut)
     return lastOut;
 }
 
-// These have the same name as the move() in <utility>, but they are something
-// else: they move every element of a range to a new place.
+// Not the move() of <utility>: these move every element of a range to a new place.
 template<typename Iterator, typename OutIterator>
 OutIterator move(Iterator first, Iterator last, OutIterator out)
 {
@@ -188,16 +179,15 @@ OutIterator replace_copy_if(Iterator first, Iterator last, OutIterator out,
 
 // ---- Removing ----
 //
-// An algorithm only has iterators, so it cannot make a container smaller. What
-// remove() does is move the elements that you want to keep to the front. It
-// returns where they end, and you erase the leftovers yourself:
+// An algorithm cannot make a container smaller. remove() only moves the elements that
+// you want to keep to the front, and returns where they end. Then erase the rest:
 //
 //     v.erase(remove(v.begin(), v.end(), 3), v.end());
 
 template<typename Iterator, typename Predicate>
 Iterator remove_if(Iterator first, Iterator last, Predicate test)
 {
-    // Everything before the first match can stay where it is.
+    // Everything before the first match stays where it is.
     first = spectator::find_if(first, last, test);
     if (first == last) return last;
 
@@ -214,17 +204,10 @@ Iterator remove_if(Iterator first, Iterator last, Predicate test)
 template<typename Iterator, typename T>
 Iterator remove(Iterator first, Iterator last, const T &value)
 {
-    first = spectator::find(first, last, value);
-    if (first == last) return last;
-
-    Iterator keepHere = first;
-    for (++first; first != last; ++first) {
-        if (!(*first == value)) {
-            *keepHere = spectator::move(*first);
-            ++keepHere;
-        }
-    }
-    return keepHere;
+    typedef typename iterator_traits<Iterator>::reference Reference;
+    return spectator::remove_if(first, last, [&](Reference element) {
+        return element == value;
+    });
 }
 
 template<typename Iterator, typename OutIterator, typename T>
@@ -251,8 +234,8 @@ OutIterator remove_copy_if(Iterator first, Iterator last, OutIterator out, Predi
     return out;
 }
 
-// Keeps only the first of each run of equal elements. Only neighbours are
-// compared, so sort first if you want to get rid of all duplicates.
+// Keeps only the first of each group of equal neighbours. Sort first if you want to
+// get rid of all duplicates.
 template<typename Iterator, typename Predicate>
 Iterator unique(Iterator first, Iterator last, Predicate isEqual)
 {
@@ -275,8 +258,7 @@ OutIterator unique_copy(Iterator first, Iterator last, OutIterator out, Predicat
 {
     if (first == last) return out;
 
-    // We remember the value itself, because neither iterator is guaranteed to
-    // let us go back and look at the previous element again.
+    // Keep a copy, because we may not be able to look back.
     typename iterator_traits<Iterator>::value_type lastKept = *first;
     *out = lastKept;
     ++out;
@@ -316,37 +298,29 @@ OutIterator reverse_copy(Iterator first, Iterator last, OutIterator out)
     return out;
 }
 
-// Turns the range around so that "middle" comes first. In other words, it
-// swaps the two blocks [first, middle) and [middle, last). Returns the new
-// position of the element that used to be first.
+// Swaps the blocks [first, middle) and [middle, last). Returns the new position of the
+// element that was first.
 //
 //     1 2 3 | 4 5 6 7   becomes   4 5 6 7 | 1 2 3
 template<typename Iterator>
 Iterator rotate(Iterator first, Iterator middle, Iterator last)
 {
-    if (first == middle) return last;
     if (middle == last) return first;
+    Iterator result = spectator::next(first, spectator::distance(middle, last));
 
-    // Swap the elements of the second block, one by one, to the front. What
-    // was at the front goes to the place that they came from.
+    // Swap elements from the second block to the front, one by one:
     //
-    // "middle" marks where the elements that belong at the front begin. When
-    // we get to it, the elements that we swapped away earlier are next.
-    Iterator result = last;
+    //     1 2 3 | 4 5 6 7
+    //     4 5 6 | 1 2 3 7     The front is full, but the 7 has to go before the 1.
+    //     4 5 6 7 | 2 3 1     So continue with "1 2 3 | 7", and then "2 3 | 1".
+    //     4 5 6 7 1 2 3
     Iterator from = middle;
-    while (first != middle) {
+    while (first != from) {
         spectator::iter_swap(first, from);
         ++first;
         ++from;
-
-        if (from == last) {
-            // The whole second block is at the front now, so the element that
-            // was first belongs here. The rest may still need rotating.
-            if (result == last) result = first;
-            from = middle;
-        } else if (first == middle) {
-            middle = from;
-        }
+        if (from == last) from = middle;
+        else if (first == middle) middle = from;
     }
     return result;
 }

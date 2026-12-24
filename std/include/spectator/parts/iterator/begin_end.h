@@ -5,8 +5,7 @@
 
 namespace spectator {
 
-// begin(x) and end(x) work on containers, and also on plain arrays, which do
-// not have a begin() member function.
+// These also work on plain arrays, which do not have a begin() member function.
 
 template<typename Container>
 auto begin(Container &c) -> decltype(c.begin())

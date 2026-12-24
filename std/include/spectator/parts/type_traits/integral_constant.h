@@ -3,9 +3,8 @@
 
 namespace spectator {
 
-// Wraps a value up as a type. This is the building block of <type_traits>:
-// every yes/no question about a type answers by inheriting from true_type or
-// false_type, which is why you write is_pointer<T>::value.
+// Wraps a value up as a type. Every yes/no question about a type inherits from
+// true_type or false_type, which is why you write is_pointer<T>::value.
 template<typename T, T v>
 struct integral_constant {
     static constexpr T value = v;
@@ -14,8 +13,8 @@ struct integral_constant {
     constexpr operator T() const { return v; }
 };
 
-// In C++11 a static constexpr member also needs one definition outside the
-// class, in case somebody takes its address or binds a reference to it.
+// C++11 also wants a definition outside the class, in case somebody takes its
+// address.
 template<typename T, T v>
 constexpr T integral_constant<T, v>::value;
 

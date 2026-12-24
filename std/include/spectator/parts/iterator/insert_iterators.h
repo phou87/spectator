@@ -9,10 +9,8 @@ namespace spectator {
 
 // Iterators that add to a container when you write through them.
 //
-// An algorithm such as copy() writes its results with "*out = value; ++out;".
-// With a normal iterator, that overwrites elements that already exist. These
-// iterators turn the "= value" into a call to push_back() and friends. The *
-// and the ++ have nothing to do, so they just return the iterator itself.
+// An algorithm such as copy() writes with "*out = value; ++out;". These turn the
+// "= value" into a call to push_back() and friends. The * and ++ do nothing.
 
 template<typename Container>
 class back_insert_iterator : public iterator<output_iterator_tag, void, void, void, void> {
@@ -76,8 +74,7 @@ template<typename Container>
 front_insert_iterator<Container> front_inserter(Container &c)
 { return front_insert_iterator<Container>(c); }
 
-// Inserts at any position, and then steps past the new element. That way, the
-// next one goes after it and the elements end up in the right order.
+// Inserts at any position, and then steps past the new element.
 template<typename Container>
 class insert_iterator : public iterator<output_iterator_tag, void, void, void, void> {
 public:

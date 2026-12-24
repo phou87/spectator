@@ -39,7 +39,7 @@ bool equal(Iterator1 first1, Iterator1 last1, Iterator2 first2)
 { return spectator::equal(first1, last1, first2, EqualTo()); }
 
 // Does the first range come before the second one in the dictionary? The first
-// difference decides. If there is none, then the shorter one goes first.
+// difference decides. If there is none, the shorter one goes first.
 template<typename Iterator1, typename Iterator2, typename Compare>
 bool lexicographical_compare(Iterator1 first1, Iterator1 last1,
                              Iterator2 first2, Iterator2 last2, Compare isLess)

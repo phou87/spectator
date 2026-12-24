@@ -7,10 +7,8 @@
 #include "../utility/move_forward.h"
 #include "compare_ranges.h"
 
-// Looking at a range without changing it.
-//
-// By convention, a function that finds nothing returns "last". That is the
-// position just past the end, so it can never be a real answer.
+// Looking at a range without changing it. If there is nothing to find, these
+// return "last".
 
 namespace spectator {
 
@@ -38,8 +36,8 @@ template<typename Iterator, typename Predicate>
 bool none_of(Iterator first, Iterator last, Predicate test)
 { return !spectator::any_of(first, last, test); }
 
-// Calls the function on every element. It gives you the function back, in
-// case that is an object that has been collecting something along the way.
+// Calls the function on every element. It returns the function, in case that is an
+// object that has been collecting something.
 template<typename Iterator, typename Function>
 Function for_each(Iterator first, Iterator last, Function function)
 {
@@ -132,8 +130,7 @@ Iterator adjacent_find(Iterator first, Iterator last)
 
 // ---- Finding a range inside another range ----
 
-// Finds the first place where the pattern appears. Try every starting point,
-// and from there compare element by element until something is different.
+// Finds the first place where the pattern appears, by trying every starting point.
 template<typename Iterator, typename PatternIterator, typename Predicate>
 Iterator search(Iterator first, Iterator last,
                 PatternIterator firstPattern, PatternIterator lastPattern, Predicate isEqual)
@@ -185,8 +182,7 @@ template<typename Iterator, typename Size, typename T>
 Iterator search_n(Iterator first, Iterator last, Size count, const T &value)
 { return spectator::search_n(first, last, count, value, EqualTo()); }
 
-// Finds the last place where the pattern appears, by searching again and
-// again until there is nothing more to find.
+// Finds the last place where the pattern appears.
 template<typename Iterator, typename PatternIterator, typename Predicate>
 Iterator find_end(Iterator first, Iterator last,
                   PatternIterator firstPattern, PatternIterator lastPattern, Predicate isEqual)

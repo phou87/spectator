@@ -2,10 +2,8 @@
 #ifndef SPECTATOR_ITERATOR
 #define SPECTATOR_ITERATOR
 
-// <iterator>: the glue between containers and algorithms.
-//
-// Containers hand out iterators, and algorithms accept iterators. Thanks to
-// that, sort() does not need to know what a vector is.
+// <iterator>: the glue between containers and algorithms. Thanks to iterators,
+// sort() does not need to know what a vector is.
 
 #include "parts/iterator/iterator_traits.h"    // iterator_traits, the iterator tags
 #include "parts/iterator/moving_iterators.h"   // advance, distance, next, prev

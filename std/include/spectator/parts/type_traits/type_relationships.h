@@ -20,10 +20,8 @@ struct is_same<T, T> : public true_type { };
 template<typename Base, typename Derived>
 struct is_base_of : public integral_constant<bool, __is_base_of(Base, Derived)> { };
 
-// Could you pass a From to a function that takes a To?
-//
-// We find out by pretending to do exactly that. If the call to take<To>() does
-// not compile, the first overload of test() drops out and we get false_type.
+// Could you pass a From to a function that takes a To? Pretend to do that. If the
+// call to take<To>() does not compile, the first overload of test() drops out.
 struct IsConvertibleHelper {
     template<typename To>
     static void take(To);
@@ -35,8 +33,8 @@ struct IsConvertibleHelper {
     static false_type test(...);
 };
 
-// You cannot pass a void, a function or an array by value, so those need their
-// own rule: the only such conversion that works is from void to void.
+// You cannot pass a void, a function or an array by value. The only such
+// conversion that works is from void to void.
 template<typename From, typename To, bool =
     is_void<From>::value || is_function<To>::value || is_array<To>::value>
 struct IsConvertibleSelector : public is_void<To> { };

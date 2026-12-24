@@ -20,11 +20,10 @@ struct conditional<false, First, Second> {
 
 // enable_if<true, T>::type is T, but enable_if<false, T>::type does not exist.
 //
-// Why is that useful? When the compiler tries out a function template and one
-// of the types in its signature does not exist, that is not an error. The
-// compiler just ignores that function and looks at the other overloads. (The
-// rule is called SFINAE: Substitution Failure Is Not An Error.) So enable_if
-// in a signature means "this function only exists when the condition holds".
+// If the declaration of a function template uses a type that does not exist, then
+// the compiler just ignores that function. (This is called SFINAE: Substitution
+// Failure Is Not An Error.) So enable_if means "this function only exists when the
+// condition holds".
 template<bool Condition, typename T = void>
 struct enable_if { };
 
@@ -35,9 +34,8 @@ struct enable_if<true, T> {
 
 // The helpers below are not in the standard.
 //
-// They are &&, || and ! for traits. Like the real && and ||, they stop at the
-// first answer: Or<A, B> never looks inside B if A is already true. That
-// matters when looking inside B would not even compile.
+// These are &&, || and ! for traits. Or<A, B> never looks inside B if A is true,
+// because that might not compile.
 
 template<typename...>
 struct Or : public false_type { };
@@ -54,9 +52,8 @@ struct And<First, Rest...> : public conditional<First::value, And<Rest...>, fals
 template<typename Trait>
 struct Not : public integral_constant<bool, !Trait::value> { };
 
-// VoidType<Anything>::type is void, provided that Anything is a valid type.
-// We use it to ask "does this type have a member type called X?". See
-// parts/memory/pointer_traits.h for an example.
+// VoidType<Anything>::type is void, if Anything is a valid type. We use it to ask
+// whether a type has a certain member. See pointer_traits.h for an example.
 template<typename...>
 struct VoidType {
     typedef void type;

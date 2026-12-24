@@ -10,10 +10,9 @@ namespace spectator {
 
 // An object that stands in for a reference.
 //
-// Real references are limited. For example, you cannot have a vector of them.
-// Also, functions such as make_pair and bind copy what you give them. If you
-// pass ref(x) instead of x, they copy this small object, and it still refers to
-// the original x.
+// A vector cannot hold real references, and functions such as make_pair and bind
+// copy what you give them. With ref(x) they copy this object, which still refers
+// to x.
 template<typename T>
 class reference_wrapper {
 public:

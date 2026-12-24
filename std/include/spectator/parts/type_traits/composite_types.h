@@ -4,9 +4,7 @@
 #include "logic.h"
 #include "primary_types.h"
 
-// Broader groups, each made by combining the kinds in primary_types.h.
-// (is_reference and is_member_pointer belong here too, but primary_types.h
-// already needed them.)
+// Groups of the kinds in primary_types.h.
 
 namespace spectator {
 

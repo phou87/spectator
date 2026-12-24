@@ -3,8 +3,7 @@
 #define SPECTATOR_QUEUE
 
 // <queue>: a waiting line, and a waiting line where important things go first.
-//
-// Like stack, these are thin layers around another container.
+// Both use another container to do the work.
 
 #include "deque"
 #include "vector"
@@ -90,10 +89,10 @@ bool operator<=(const queue<T, Container> &a, const queue<T, Container> &b)
 template<typename T, typename Container>
 bool operator>=(const queue<T, Container> &a, const queue<T, Container> &b)
 { return !(a < b); }
-// The largest one is always at the top, whatever the order you added them in.
+// The largest element is always at the top. To get the smallest, use greater<T> to
+// compare.
 //
-// The elements are kept as a heap. See parts/algorithm/heap.h for how that
-// works. To get the smallest at the top instead, use greater<T> to compare.
+// The elements are kept as a heap. See parts/algorithm/heap.h.
 template<typename T, typename Container = vector<T>,
          typename Compare = less<typename Container::value_type>>
 class priority_queue {

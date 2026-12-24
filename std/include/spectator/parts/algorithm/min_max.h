@@ -43,31 +43,14 @@ template<typename Iterator>
 Iterator max_element(Iterator first, Iterator last)
 { return spectator::max_element(first, last, LessThan()); }
 
-// Finds both at once.
-//
-// Doing it separately takes 2 comparisons per element. We need only 3 for
-// every 2 elements: compare the two with each other, then the smaller one with
-// the smallest so far, and the larger one with the largest so far.
+// Finds both at once: the first smallest, and the last largest.
 template<typename Iterator, typename Compare>
 pair<Iterator, Iterator> minmax_element(Iterator first, Iterator last, Compare isLess)
 {
     pair<Iterator, Iterator> result(first, first);
-    if (first == last) return result;
-    ++first;
-
-    while (first != last) {
-        Iterator smaller = first;
-        Iterator larger = first;
-        ++first;
-
-        if (first != last) {
-            if (isLess(*first, *smaller)) smaller = first;
-            else larger = first;
-            ++first;
-        }
-
-        if (isLess(*smaller, *result.first)) result.first = smaller;
-        if (!isLess(*larger, *result.second)) result.second = larger;
+    for (; first != last; ++first) {
+        if (isLess(*first, *result.first)) result.first = first;
+        if (!isLess(*first, *result.second)) result.second = first;
     }
     return result;
 }

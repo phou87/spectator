@@ -2,8 +2,7 @@
 #ifndef SPECTATOR_ARRAY
 #define SPECTATOR_ARRAY
 
-// <array>: a normal array of a fixed size, that behaves like a container. You
-// can copy it, compare it, and ask for its size.
+// <array>: a normal array of a fixed size, that behaves like a container.
 
 #include "stdexcept"
 #include "tuple"
@@ -30,10 +29,10 @@ struct array {
     typedef spectator::reverse_iterator<iterator> reverse_iterator;
     typedef spectator::reverse_iterator<const_iterator> const_reverse_iterator;
 
-    // This has to be public, and there may not be any constructors. That is
-    // what lets you write: array<int, 3> a = {{1, 2, 3}};
+    // Public, and without constructors, so that you can write array<int, 3> a =
+    // {{1, 2, 3}};
     //
-    // An array of size 0 does not exist in C++, so then we make it 1.
+    // C++ does not have arrays of size 0, so then we make it 1.
     T elements[Size == 0 ? 1 : Size];
 
     // ---- Iterators ----

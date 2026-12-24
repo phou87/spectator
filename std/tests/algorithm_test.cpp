@@ -348,15 +348,20 @@ void testShuffleIsFair()
     }
     CHECK(different == 24);
 
-    // This generator only gives 0, 1 and 2, so it needs several calls.
+    // This generator only gives 5, 6 and 7, so it needs several calls.
     struct SmallGenerator {
-        unsigned min() const { return 0; }
-        unsigned max() const { return 2; }
-        unsigned operator()() { return generator() % 3; }
+        unsigned min() const { return 5; }
+        unsigned max() const { return 7; }
+        unsigned operator()() { return 5 + generator() % 3; }
     } small;
     int counts[10] = {};
-    for (int i = 0; i < 20000; ++i) ++counts[ours::randomUpTo(9, small)];
+    for (int i = 0; i < 20000; ++i) ++counts[ours::randomBelow(10, small)];
     for (int count : counts) CHECK(count > 1750 && count < 2250);
+
+    int next = 1;
+    int numbers[4] = {};
+    CHECK(ours::generate_n(numbers, 3, [&] { return next++; }) == numbers + 3);
+    CHECK(numbers[0] == 1 && numbers[2] == 3 && numbers[3] == 0);
 }
 
 int main()

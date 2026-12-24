@@ -12,11 +12,10 @@ namespace spectator {
 
 // Where containers get their memory from, unless you tell them otherwise.
 //
-// "new Thing" does two jobs: it finds some free memory, and then it builds a
-// Thing there. Containers need to do those separately. A vector, for example,
-// keeps spare room at the end where nothing has been built yet. So here we
-// have one pair of functions for the memory (allocate and deallocate), and
-// another pair for the objects (construct and destroy).
+// "new Thing" finds memory, and builds a Thing in it. Containers need to do those
+// separately: the spare room in a vector is memory without objects. So there are
+// functions for the memory (allocate and deallocate) and for the objects
+// (construct and destroy).
 template<typename T>
 class allocator {
 public:
@@ -49,8 +48,7 @@ public:
     const_pointer address(const_reference object) const noexcept
     { return spectator::addressof(object); }
 
-    // Gets memory for this many objects, but does not build them. (The hint
-    // may be used to say what you want the memory to be close to. We ignore it.)
+    // Gets memory, but does not build any objects. (We ignore the hint.)
     pointer allocate(size_type count, const void *hint = nullptr)
     {
         (void)hint;
@@ -64,8 +62,7 @@ public:
     size_type max_size() const noexcept
     { return numeric_limits<size_type>::max() / sizeof(T); }
 
-    // Builds an object in memory that we already have. This special form of
-    // "new" gets the address from us, instead of looking for free memory.
+    // This form of "new" builds an object in memory that we already have.
     template<typename U, typename... Args>
     void construct(U *where, Args &&... args)
     { ::new (static_cast<void *>(where)) U(spectator::forward<Args>(args)...); }

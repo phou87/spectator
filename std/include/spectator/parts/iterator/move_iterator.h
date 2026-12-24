@@ -7,8 +7,7 @@
 
 namespace spectator {
 
-// Wraps an iterator so that reading an element moves it instead of copying it.
-// Any function that copies a range can then be used to move the range.
+// Wraps an iterator, so that reading an element moves it instead of copying it.
 template<typename Iterator>
 class move_iterator {
 public:

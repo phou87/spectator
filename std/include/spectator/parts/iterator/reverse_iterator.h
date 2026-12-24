@@ -6,17 +6,15 @@
 
 namespace spectator {
 
-// Walks through a sequence backwards, by swapping the meaning of ++ and --.
+// Walks through a sequence backwards.
 //
-// It holds an ordinary iterator, called the base. One thing is surprising: the
-// element you get is the one just BEFORE the base.
+// It holds an ordinary iterator, called the base, and gives you the element just
+// BEFORE that. There is no position before the first element, so this is the only
+// way:
 //
 //     elements:        [ A ][ B ][ C ]
 //     base:           ^               ^
 //                     rend()          rbegin()  -> gives C
-//
-// Why? Because end() is one past the last element, but there is no valid
-// position "one before the first element". This way, neither end needs one.
 template<typename Iterator>
 class reverse_iterator {
 public:

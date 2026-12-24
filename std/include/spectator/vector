@@ -4,8 +4,7 @@
 
 // <vector>: an array that grows when you add to it.
 //
-// All elements are next to each other in one block of memory. The block is
-// usually bigger than needed, so that there is room for more:
+// The elements are next to each other in one block, usually with room to spare:
 //
 //     data_
 //     |
@@ -14,12 +13,9 @@
 //      <---- size_ = 4 --->
 //      <----------- capacity_ = 8 ---------->
 //
-// When the block is full, we get one that is twice as big, move everything
-// over, and throw the old one away. This is a lot of work, but it is rare: by
-// the time a vector has a million elements, it has happened about 20 times.
+// When it is full, the elements move to a block that is twice as big.
 
 #include "initializer_list"
-#include "stdexcept"
 #include "parts/algorithm/compare_ranges.h"
 #include "parts/algorithm/modifying.h"
 #include "parts/basic_types.h"
@@ -29,6 +25,7 @@
 #include "parts/memory/addressof.h"
 #include "parts/memory/allocator.h"
 #include "parts/memory/allocator_traits.h"
+#include "parts/throw_errors.h"
 #include "parts/type_traits/logic.h"
 #include "parts/type_traits/type_relationships.h"
 #include "parts/utility/move_forward.h"
@@ -54,8 +51,7 @@ public:
     typedef T *pointer;
     typedef const T *const_pointer;
 
-    // The elements are next to each other, so a plain pointer can already do
-    // everything that an iterator needs to do.
+    // A plain pointer already does everything that an iterator should.
     typedef T *iterator;
     typedef const T *const_iterator;
     typedef spectator::reverse_iterator<iterator> reverse_iterator;
@@ -63,12 +59,8 @@ public:
 
     // ---- Creating ----
     //
-    // Most of these start with ": vector(alloc)". That first runs the simplest
-    // constructor, to get a proper empty vector, and then adds the elements.
-    //
-    // It also takes care of errors. Once one constructor has finished, the
-    // object counts as complete. So if adding an element throws an exception,
-    // the destructor runs and cleans everything up.
+    // Most start with ": vector(alloc)", which makes a complete, empty vector. If
+    // adding an element then throws, the destructor still cleans up.
 
     vector() : alloc_(), data_(nullptr), size_(0), capacity_(0) { }
 
@@ -96,8 +88,7 @@ public:
     vector(const vector &other, const Alloc &alloc) : vector(alloc)
     { insert(end(), other.begin(), other.end()); }
 
-    // Moving is quick, no matter how many elements there are. We just take
-    // over the block of memory, and leave the other vector empty.
+    // Takes over the block, and leaves the other vector empty.
     vector(vector &&other) noexcept : vector(spectator::move(other.alloc_))
     { swapMemory(other); }
 
@@ -116,15 +107,10 @@ public:
     {
         if (this == &other) return *this;
 
-        typedef typename AllocTraits::propagate_on_container_copy_assignment Propagate;
-        if (Propagate::value && !(alloc_ == other.alloc_)) {
-            // We are about to get a different allocator, and that one cannot
-            // take back the memory that we have now.
-            releaseMemory();
-        }
-        copyAllocator(alloc_, other.alloc_, Propagate());
-
-        assign(other.begin(), other.end());
+        releaseMemory();   // While we still have the allocator that it came from.
+        copyAllocator(alloc_, other.alloc_,
+                      typename AllocTraits::propagate_on_container_copy_assignment());
+        insert(end(), other.begin(), other.end());
         return *this;
     }
 
@@ -139,8 +125,7 @@ public:
             moveAllocator(alloc_, other.alloc_, Propagate());
             swapMemory(other);
         } else {
-            // The other block belongs to a different allocator, so we cannot
-            // take it over. We have to move the elements one by one.
+            // We cannot take over another allocator's block, so move one by one.
             clear();
             moveElementsFrom(other);
         }
@@ -155,7 +140,7 @@ public:
 
     void assign(size_type count, const T &value)
     {
-        T copy(value);   // In case the value is one of our own elements.
+        T copy(value);   // The value may be one of our own elements.
         clear();
         insert(end(), count, copy);
     }
@@ -196,8 +181,7 @@ public:
     size_type max_size() const noexcept { return AllocTraits::max_size(alloc_); }
     bool empty() const noexcept { return size_ == 0; }
 
-    // Makes sure that there is room for this many elements in total. Call this
-    // first if you know how many you will add. It saves moving them around.
+    // Makes room for this many elements in total.
     void reserve(size_type capacity)
     {
         if (capacity > max_size()) throwLengthError("vector: too many elements");
@@ -209,28 +193,26 @@ public:
         if (size_ < capacity_) changeCapacity(size_);
     }
 
-    // New elements get the default value for their type, such as 0.
+    // New elements get a default value, such as 0.
     void resize(size_type count)
     {
-        if (count < size_) removeFromEnd(size_ - count);
-        reserve(count);
-        while (size_ < count)
-            emplace_back();
+        while (size_ > count) pop_back();
+        makeRoomFor(count - size_);
+        while (size_ < count) emplace_back();
     }
 
     void resize(size_type count, const T &value)
     {
-        if (count < size_) removeFromEnd(size_ - count);
-        else insert(end(), count - size_, value);
+        while (size_ > count) pop_back();
+        insert(end(), count - size_, value);
     }
 
     // ---- Looking at elements ----
 
-    // This does not check the index, which makes it fast but dangerous.
+    // Does not check the index, but at() does.
     reference operator[](size_type index) { return data_[index]; }
     const_reference operator[](size_type index) const { return data_[index]; }
 
-    // This does check, and throws an exception if there is no such element.
     reference at(size_type index)
     {
         if (index >= size_) throwOutOfRange("vector::at: there is no element with this index");
@@ -253,19 +235,12 @@ public:
 
     // ---- Adding at the end ----
 
-    // Builds the new element right where it belongs, out of these arguments.
+    // Builds the new element out of these arguments.
     template<typename... Args>
     void emplace_back(Args &&... args)
     {
-        if (size_ < capacity_) {
-            AllocTraits::construct(alloc_, data_ + size_, spectator::forward<Args>(args)...);
-            ++size_;
-            return;
-        }
-
-        // We need a bigger block. But be careful: in v.push_back(v[0]), the
-        // argument is inside the block that we are about to throw away! So
-        // create the new element first, and move it into place afterwards.
+        // First create it, then make room: in v.push_back(v[0]), the argument is
+        // in the block that we may be about to throw away.
         T element(spectator::forward<Args>(args)...);
         makeRoomFor(1);
         AllocTraits::construct(alloc_, data_ + size_, spectator::move(element));
@@ -275,19 +250,19 @@ public:
     void push_back(const T &value) { emplace_back(value); }
     void push_back(T &&value) { emplace_back(spectator::move(value)); }
 
-    void pop_back() { removeFromEnd(1); }
+    void pop_back()
+    {
+        --size_;
+        AllocTraits::destroy(alloc_, data_ + size_);
+    }
 
     // ---- Adding in the middle ----
     //
-    // We add the new elements at the end, where that is easy, and then rotate
-    // them into place. For example, to insert X and Y in front of B:
+    // Add at the end, and then rotate into place. To insert X and Y before B:
     //
-    //     A B C        insert at the end
-    //     A B C X Y    rotate the last four
-    //     A X Y B C
+    //     A B C  ->  A B C X Y  ->  A X Y B C
     //
-    // These return the position of the first new element. The iterators that
-    // you had before may not be valid any more, because the block can change.
+    // These return the position of the first new element.
 
     template<typename... Args>
     iterator emplace(const_iterator position, Args &&... args)
@@ -308,9 +283,7 @@ public:
     {
         const size_type index = position - begin();
         const size_type oldSize = size_;
-        if (count == 0) return begin() + index;
-
-        T copy(value);   // In case the value is one of our own elements.
+        T copy(value);   // The value may be one of our own elements.
         makeRoomFor(count);
         for (size_type i = 0; i < count; ++i)
             emplace_back(copy);
@@ -324,7 +297,6 @@ public:
     {
         const size_type index = position - begin();
         const size_type oldSize = size_;
-        makeRoomForRange(first, last, typename iterator_traits<InputIterator>::iterator_category());
         for (; first != last; ++first)
             emplace_back(*first);
         rotateIntoPlace(index, oldSize);
@@ -339,21 +311,23 @@ public:
     iterator erase(const_iterator position)
     { return erase(position, position + 1); }
 
-    // Moves everything after the gap forward, to close it. Then the elements
-    // at the end are leftovers, so remove those.
+    // Moves everything after the gap forward, and then drops the leftovers.
     iterator erase(const_iterator first, const_iterator last)
     {
         iterator gapStart = begin() + (first - begin());
         iterator gapEnd = begin() + (last - begin());
-        if (gapStart != gapEnd) {
-            spectator::move(gapEnd, end(), gapStart);
-            removeFromEnd(gapEnd - gapStart);
-        }
+        if (gapStart == gapEnd) return gapStart;
+
+        iterator newEnd = spectator::move(gapEnd, end(), gapStart);
+        while (end() != newEnd) pop_back();
         return gapStart;
     }
 
-    // Removes the elements, but keeps the memory to use again later.
-    void clear() noexcept { removeFromEnd(size_); }
+    // Keeps the memory, to use again later.
+    void clear() noexcept
+    {
+        while (size_ > 0) pop_back();
+    }
 
     void swap(vector &other)
     {
@@ -363,7 +337,7 @@ public:
     }
 
 private:
-    // Trades blocks with another vector. No element is touched.
+    // Trades blocks. No element is touched.
     void swapMemory(vector &other) noexcept
     {
         spectator::swap(data_, other.data_);
@@ -373,21 +347,11 @@ private:
 
     void moveElementsFrom(vector &other)
     {
-        reserve(other.size_);
         for (T &element : other)
             emplace_back(spectator::move(element));
         other.clear();
     }
 
-    void removeFromEnd(size_type count) noexcept
-    {
-        for (; count > 0; --count) {
-            --size_;
-            AllocTraits::destroy(alloc_, data_ + size_);
-        }
-    }
-
-    // Destroys everything, and gives the memory back.
     void releaseMemory() noexcept
     {
         clear();
@@ -396,12 +360,11 @@ private:
         capacity_ = 0;
     }
 
-    // Moves all of the elements to a new block of this size.
+    // Moves everything to a new block of this size.
     void changeCapacity(size_type capacity)
     {
-        // We fill a second vector, and trade places with it at the very end.
-        // If anything goes wrong before that, we still have all our elements,
-        // and the destructor of the second vector cleans up the mess.
+        // Fill a second vector, and trade places at the very end. If something
+        // throws before that, this one is unchanged.
         vector other(alloc_);
         if (capacity > 0) {
             other.data_ = AllocTraits::allocate(other.alloc_, capacity);
@@ -412,36 +375,18 @@ private:
         swapMemory(other);
     }
 
-    // Makes sure that this many elements can be added.
+    // Makes sure that this many elements can be added. By at least doubling the
+    // capacity, we rarely have to move everything.
     void makeRoomFor(size_type count)
     {
-        if (count <= capacity_ - size_) return;
         if (count > max_size() - size_) throwLengthError("vector: too many elements");
 
-        // Always at least double it. If we only grew by what is needed now,
-        // then adding elements one by one would move everything every time.
-        size_type capacity = size_ + count;
-        if (capacity_ > max_size() / 2) capacity = max_size();
-        else if (capacity < 2 * capacity_) capacity = 2 * capacity_;
-        changeCapacity(capacity);
+        const size_type needed = size_ + count;
+        const size_type doubled = 2 * capacity_;
+        if (needed > capacity_) changeCapacity(needed > doubled ? needed : doubled);
     }
 
-    // If we can find out how many elements a range has, make room for all of
-    // them at once. A plain input iterator can only go over them once, so
-    // counting would use them up. In that case, we do nothing.
-    template<typename Iterator>
-    void makeRoomForRange(Iterator first, Iterator last, forward_iterator_tag)
-    { makeRoomFor(spectator::distance(first, last)); }
-
-    template<typename Iterator>
-    void makeRoomForRange(Iterator, Iterator, input_iterator_tag) { }
-
-    // Iterators that come from somewhere else, such as the real <vector>, have
-    // tags that we do not know. We can still use them, just not count.
-    template<typename Iterator>
-    void makeRoomForRange(Iterator, Iterator, ...) { }
-
-    // New elements were added from "firstNew" onwards. Bring them to "index".
+    // Brings the new elements, from "firstNew" onwards, to "index".
     void rotateIntoPlace(size_type index, size_type firstNew)
     { spectator::rotate(begin() + index, begin() + firstNew, end()); }
 
@@ -483,6 +428,6 @@ bool operator>=(const vector<T, Alloc> &a, const vector<T, Alloc> &b)
 
 } // close namespace spectator
 
-#include "parts/containers/vector_bool.h"
+#include "parts/string/basic_string.h"   // After vector, because it has one inside.
 
 #endif

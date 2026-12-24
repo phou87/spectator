@@ -4,14 +4,13 @@
 
 // <algorithm>: about 80 functions that work on ranges of elements.
 //
-// A range is given by two iterators. "first" is the position of the first
-// element, and "last" is the position just past the last one. So a range is
-// empty when they are equal, and nearly every loop looks like this:
+// "first" is the position of the first element, and "last" is the position after
+// the last one:
 //
 //     for (; first != last; ++first)
 //         ... do something with *first ...
 //
-// If you are new here, start with searching.h.
+// Start with searching.h.
 
 #include "parts/algorithm/searching.h"        // find, count, all_of, search, ...
 #include "parts/algorithm/compare_ranges.h"   // equal, mismatch, ...

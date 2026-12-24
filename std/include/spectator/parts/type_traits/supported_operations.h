@@ -8,10 +8,8 @@
 #include "reference_modifiers.h"
 #include "type_relationships.h"
 
-// "What can I do with this type?"
-//
-// The three basic questions are: can I construct it, can I assign to it, and
-// can I destroy it? Each one also comes in two stronger versions:
+// "Can I construct, assign or destroy this type?" There are two stronger versions
+// of each:
 //
 //   is_nothrow_...    Yes, and it promises never to throw an exception.
 //   is_trivially_...  Yes, and it does so without running any code of its own.
@@ -84,8 +82,8 @@ struct IsAssignableHelper {
 template<typename To, typename From>
 struct is_assignable : public decltype(IsAssignableHelper::test<To, From>(0)) { };
 
-// noexcept(expression) is true if the expression promises not to throw. We may
-// only ask that about an expression that compiles, hence the extra step.
+// noexcept(expression) is true if the expression promises not to throw. It has to
+// compile, so check that first.
 template<typename To, typename From, bool = is_assignable<To, From>::value>
 struct IsNothrowAssignableHelper
     : public integral_constant<bool, noexcept(declval<To>() = declval<From>())> { };

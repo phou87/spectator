@@ -19,9 +19,8 @@
 
 // Pointers that share an object. The last owner to go away deletes it.
 //
-// How do they know who is the last? Next to the object there is a "control
-// block", which has the number of owners in it. All owners point to the same
-// one:
+// To know who is the last, all of them point to the same "control block", which
+// counts them:
 //
 //     shared_ptr A ---+---> [ control block: owners 2, observers 1 ]
 //     shared_ptr B ---+                       |
@@ -29,13 +28,11 @@
 //                                        [ object ]
 //
 // A weak_ptr is an observer. It does not keep the object alive, but it can tell
-// you if the object is still there. For that it needs the control block. So the
-// object goes away with the last owner, but the control block stays until the
-// last observer is gone as well.
+// you if the object is still there. So the object goes away with the last owner,
+// and the control block with the last observer.
 //
-// Warning: the counting here is not safe if several threads share an object.
-// Real standard libraries use atomic counters for this, but we do not have
-// those in this library.
+// Warning: do not share an object between threads. That needs atomic counters,
+// which this library does not have.
 
 namespace spectator {
 
@@ -64,8 +61,7 @@ public:
         }
     }
 
-    // All of the owners together count as one observer. So this only gets to 0
-    // if there are no owners and no observers left.
+    // All of the owners together count as one observer.
     void removeObserver() noexcept
     {
         --observers_;
@@ -135,8 +131,7 @@ private:
     Deleter deleter_;
 };
 
-// For make_shared. The object is inside of the control block, so that we only
-// have to get memory once.
+// For make_shared, which puts the object inside of the control block.
 template<typename T, typename Alloc>
 class ControlBlockWithObject : public ControlBlock {
 public:
@@ -162,8 +157,7 @@ private:
 
     Alloc alloc_;
 
-    // Being in a union means that it is not created and destroyed along with
-    // the block. We have to do that ourselves, so we can choose when.
+    // C++ does not create or destroy the members of a union, so we choose when.
     union { typename remove_cv<T>::type object_; };
 };
 
@@ -183,8 +177,8 @@ public:
     constexpr shared_ptr() noexcept : pointer_(nullptr), block_(nullptr) { }
     constexpr shared_ptr(nullptr_t) noexcept : shared_ptr() { }
 
-    // Becomes the first owner of an object. Never do this twice for the same
-    // object! The two would not know about each other, and both delete it.
+    // Becomes the first owner. Never do this twice for the same object, because
+    // they would both delete it.
     template<typename U, typename = typename enable_if<is_convertible<U *, T *>::value>::type>
     explicit shared_ptr(U *pointer) : shared_ptr(pointer, default_delete<U>()) { }
 
@@ -211,8 +205,8 @@ public:
         : pointer_(nullptr), block_(nullptr)
     { startOwning(pointer, deleter, alloc); }
 
-    // Shares the ownership of "owner", but points to something else. This is
-    // for pointing at a part of an object, while keeping all of it alive.
+    // Keeps the object of "owner" alive, but points to something else, such as a
+    // part of that object.
     template<typename U>
     shared_ptr(const shared_ptr<U> &owner, T *pointer) noexcept
         : pointer_(pointer), block_(owner.block_)
@@ -249,8 +243,8 @@ public:
     {
         if (other == nullptr) return;
 
-        // If the unique_ptr only has a reference to its deleter, then we also
-        // keep only a reference. (See reference_wrapper in <functional>.)
+        // If the deleter is a reference, then keep only a reference. (See
+        // reference_wrapper.h.)
         typedef typename conditional<
             is_reference<Deleter>::value,
             reference_wrapper<typename remove_reference<Deleter>::type>,
@@ -334,8 +328,7 @@ public:
     long use_count() const noexcept { return block_ == nullptr ? 0 : block_->owners(); }
     bool unique() const noexcept { return use_count() == 1; }
 
-    // Gives an order to shared_ptrs based on what they own, instead of what
-    // they point to. Those two can differ.
+    // Compares by owner. That can differ from what they point to.
     template<typename U>
     bool owner_before(const shared_ptr<U> &other) const noexcept { return block_ < other.block_; }
 
@@ -365,8 +358,8 @@ private:
         }
     }
 
-    // If the object inherits from enable_shared_from_this, then tell it who its
-    // owner is. For all other types, the second one is used and does nothing.
+    // If the object inherits from enable_shared_from_this, tell it who its owner
+    // is. For all other types, the second one is used and does nothing.
     template<typename U>
     void setWeakThis(const enable_shared_from_this<U> *object) noexcept
     {
@@ -397,8 +390,7 @@ public:
     weak_ptr(const shared_ptr<U> &other) noexcept : pointer_(other.pointer_), block_(other.block_)
     { if (block_ != nullptr) block_->addObserver(); }
 
-    // Going through lock() here makes sure that the object still exists while
-    // we convert the pointer. In some cases, that has to look at the object.
+    // lock() makes sure that the object still exists while we convert the pointer.
     template<typename U, typename = typename enable_if<is_convertible<U *, T *>::value>::type>
     weak_ptr(const weak_ptr<U> &other) noexcept
         : pointer_(other.lock().get()), block_(other.block_)
@@ -439,8 +431,8 @@ public:
     // Is the object gone?
     bool expired() const noexcept { return use_count() == 0; }
 
-    // To use the object, you first have to become an owner. If it is gone
-    // already, you get an empty shared_ptr.
+    // To use the object, first become an owner. If it is gone, you get an empty
+    // shared_ptr.
     shared_ptr<T> lock() const noexcept
     { return expired() ? shared_ptr<T>() : shared_ptr<T>(*this); }
 
@@ -460,12 +452,13 @@ private:
 
 // ---- enable_shared_from_this ----
 
-// Sometimes an object needs a shared_ptr to itself. It cannot write
-// shared_ptr<Thing>(this), because that would start counting all over again.
+// For an object that needs a shared_ptr to itself. It cannot use
+// shared_ptr<Thing>(this), because that starts counting all over again. Instead:
 //
-// Instead, inherit from this: class Thing : public enable_shared_from_this<Thing>
-// The first shared_ptr to the object will leave a weak_ptr in here. Then
-// shared_from_this() can use that to make more.
+//     class Thing : public enable_shared_from_this<Thing> { ... };
+//
+// The first shared_ptr to the object puts a weak_ptr in here, and
+// shared_from_this() uses that to make more.
 template<typename T>
 class enable_shared_from_this {
 public:
@@ -586,8 +579,7 @@ template<typename T>
 bool operator!=(nullptr_t, const shared_ptr<T> &a) noexcept
 { return static_cast<bool>(a); }
 
-// Compares by owner. You need this to put weak_ptrs in a set or a map, because
-// a weak_ptr may stop pointing at anything, but its owner never changes.
+// Compares by owner, so that you can put weak_ptrs in a set or a map.
 template<typename T>
 struct owner_less;
 

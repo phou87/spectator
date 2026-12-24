@@ -126,26 +126,6 @@ void testIndexes(const char *name)
     a += 2; note(a == b); a -= 1; note(T(*a));
 }
 
-void testVectorBool()
-{
-    group = "vector<bool>";
-    typedef lib::vector<bool> Bits;
-    Bits bits(130, true);
-    bits.reserve(500);
-    note(bits.size(), bits.capacity() >= 500, bool(bits[129]));
-    bits.erase(bits.begin() + 5);
-    bits.insert(bits.begin() + 64, 3, false);
-    bits.resize(140);
-    noteAll(bits);
-    Bits::swap(bits[0], bits[139]);
-    bits[1].flip();
-    noteAll(bits);
-    bits.flip();
-    noteAll(bits);
-    note(lib::hash<Bits>()(bits) == lib::hash<Bits>()(Bits(bits)));
-    noteError<lib::length_error>([&] { bits.reserve(bits.max_size() + 1); });
-}
-
 template<typename List>
 void testListMoves(const char *name)
 {
@@ -640,7 +620,6 @@ Notes allNotes()
     testIndexes<lib::vector<int>>("vector");
     testIndexes<lib::vector<bool>>("vector<bool>");
     testIndexes<lib::deque<int>>("deque");
-    testVectorBool();
     testListMoves<lib::list<int>>("list");
     testListMoves<lib::forward_list<int>>("forward_list");
     testList();

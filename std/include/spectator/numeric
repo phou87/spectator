@@ -19,8 +19,8 @@ void iota(Iterator first, Iterator last, T value)
 
 // Combines all of the elements into one value. Normally that is the sum.
 //
-// The type of "start" is also the type of the result! If you add up doubles
-// but start with 0 instead of 0.0, everything gets rounded down to an int.
+// The result has the type of "start". So for doubles, start with 0.0 and not with
+// 0.
 template<typename Iterator, typename T, typename Function>
 T accumulate(Iterator first, Iterator last, T start, Function combine)
 {
@@ -78,8 +78,7 @@ OutIterator partial_sum(Iterator first, Iterator last, OutIterator out)
         [](const Value &a, const Value &b) { return a + b; });
 }
 
-// How much each element differs from the one before it: 1 3 6 10 gives
-// 1 2 3 4. This is partial_sum in reverse.
+// The difference with the element before it: 1 3 6 10 gives 1 2 3 4.
 template<typename Iterator, typename OutIterator, typename Function>
 OutIterator adjacent_difference(Iterator first, Iterator last, OutIterator out, Function subtract)
 {

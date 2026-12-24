@@ -3,9 +3,8 @@
 
 namespace spectator {
 
-// Function objects: classes with an operator(), so that their objects can be
-// called like functions. Containers and algorithms take these to decide how
-// to compare things. For example, set<int, greater<int>> sorts downwards.
+// Function objects: classes with an operator(), so that you can call their objects
+// like functions. For example, set<int, greater<int>> sorts downwards.
 
 template<typename T>
 struct equal_to {
@@ -55,11 +54,9 @@ struct greater_equal {
     bool operator()(const T &a, const T &b) const { return a >= b; }
 };
 
-// Our own helpers, which work on any two types without having to name them.
-//
-// Most algorithms come in two versions: one that uses < or ==, and one where
-// you pass your own comparison. We only write out the second one. The first
-// one then just calls it with one of these.
+// Our own helpers, for any two types. Most algorithms have a version that uses <
+// or ==, and a version with your own comparison. The first one calls the second
+// one with one of these.
 
 struct LessThan {
     template<typename A, typename B>

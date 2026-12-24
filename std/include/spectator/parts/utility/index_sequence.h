@@ -5,21 +5,17 @@
 
 namespace spectator {
 
-// A list of numbers that exists only at compile time. (C++14 added this to the
-// standard as std::index_sequence.)
+// A list of numbers that exists only at compile time. (The standard has this since
+// C++14.)
 //
-// It is how we loop over a tuple. If Is is the list 0, 1, 2 then this:
+// This is how we loop over a tuple. If Is is the list 0, 1, 2 then the compiler
+// turns
 //
-//     f(get<Is>(t)...)
-//
-// is expanded by the compiler into this:
-//
-//     f(get<0>(t), get<1>(t), get<2>(t))
+//     f(get<Is>(t)...)   into   f(get<0>(t), get<1>(t), get<2>(t))
 template<size_t... Is>
 struct IndexSequence { };
 
-// MakeIndexSequence<3>::type is IndexSequence<0, 1, 2>. It counts down, adding
-// one number to the front of the list each time:
+// MakeIndexSequence<3>::type is IndexSequence<0, 1, 2>. It counts down:
 //
 //     <3>  ->  <2, 2>  ->  <1, 1, 2>  ->  <0, 0, 1, 2>
 template<size_t Count, size_t... Is>

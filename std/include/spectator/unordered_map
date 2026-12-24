@@ -23,8 +23,7 @@
 
 namespace spectator {
 
-// Every key is there at most once. If you insert it again, nothing happens, and
-// the old value stays.
+// Every key is there at most once.
 template<typename Key, typename T, typename Hash = hash<Key>,
          typename Equal = equal_to<Key>, typename Alloc = allocator<pair<const Key, T>>>
 class unordered_map : public HashTable<
@@ -80,29 +79,25 @@ public:
 
     // ---- Looking up a value by its key ----
 
-    // If the key is not there yet, this adds it, with a default value such as
-    // 0. So even just reading m["x"] can change the map!
+    // Adds the key if it is not there yet, with a default value such as 0.
     T &operator[](const Key &key)
     {
         iterator position = this->find(key);
-        if (position == this->end()) {
-            // Build the key out of (key), and the value out of nothing.
+        if (position == this->end())
             position = emplace(piecewise_construct, tuple<const Key &>(key), tuple<>()).first;
-        }
         return position->second;
     }
 
     T &operator[](Key &&key)
     {
         iterator position = this->find(key);
-        if (position == this->end()) {
+        if (position == this->end())
             position = emplace(piecewise_construct,
                                tuple<Key &&>(spectator::move(key)), tuple<>()).first;
-        }
         return position->second;
     }
 
-    // This one throws an exception if the key is not there.
+    // Throws an exception if the key is not there.
     T &at(const Key &key)
     {
         iterator position = this->find(key);
@@ -121,10 +116,9 @@ public:
 
     // ---- Adding ----
 
-    // Returns the position, and whether the value was added. If that is false,
-    // it was already there.
-    pair<iterator, bool> insert(const value_type &value) { return this->insertUnique(value); }
-    pair<iterator, bool> insert(value_type &&value) { return this->insertUnique(spectator::move(value)); }
+    // Returns the position, and whether it was added.
+    pair<iterator, bool> insert(const value_type &value) { return emplace(value); }
+    pair<iterator, bool> insert(value_type &&value) { return emplace(spectator::move(value)); }
 
     // Anything else that a pair can be made from.
     template<typename Pair,
@@ -132,7 +126,7 @@ public:
     pair<iterator, bool> insert(Pair &&value)
     { return emplace(spectator::forward<Pair>(value)); }
 
-    // The hint is there to match the sorted containers. It is of no use to us.
+    // The hint is only there to match the sorted containers.
     iterator insert(const_iterator, const value_type &value)
     { return insert(value).first; }
 
@@ -149,13 +143,12 @@ public:
     void insert(InputIterator first, InputIterator last)
     {
         for (; first != last; ++first)
-            insert(*first);
+            emplace(*first);
     }
 
     void insert(initializer_list<value_type> values)
     { insert(values.begin(), values.end()); }
 
-    // Builds the new value out of these arguments.
     template<typename... Args>
     pair<iterator, bool> emplace(Args &&... args)
     { return this->emplaceUnique(spectator::forward<Args>(args)...); }
@@ -170,8 +163,7 @@ void swap(unordered_map<Key, T, Hash, Equal, Alloc> &a,
           unordered_map<Key, T, Hash, Equal, Alloc> &b)
 { a.swap(b); }
 
-// A map in which the same key can be there more than once. It has no [],
-// because there might be several values for one key. Use equal_range() instead.
+// The same key can be there more than once. So it has no [], but use equal_range().
 template<typename Key, typename T, typename Hash = hash<Key>,
          typename Equal = equal_to<Key>, typename Alloc = allocator<pair<const Key, T>>>
 class unordered_multimap : public HashTable<
@@ -225,8 +217,8 @@ public:
         return *this;
     }
 
-    iterator insert(const value_type &value) { return this->emplaceEqual(value); }
-    iterator insert(value_type &&value) { return this->emplaceEqual(spectator::move(value)); }
+    iterator insert(const value_type &value) { return emplace(value); }
+    iterator insert(value_type &&value) { return emplace(spectator::move(value)); }
 
     // Anything else that a pair can be made from.
     template<typename Pair,
@@ -234,7 +226,7 @@ public:
     iterator insert(Pair &&value)
     { return emplace(spectator::forward<Pair>(value)); }
 
-    // The hint is there to match the sorted containers. It is of no use to us.
+    // The hint is only there to match the sorted containers.
     iterator insert(const_iterator, const value_type &value)
     { return insert(value); }
 
@@ -251,13 +243,12 @@ public:
     void insert(InputIterator first, InputIterator last)
     {
         for (; first != last; ++first)
-            insert(*first);
+            emplace(*first);
     }
 
     void insert(initializer_list<value_type> values)
     { insert(values.begin(), values.end()); }
 
-    // Builds the new value out of these arguments.
     template<typename... Args>
     iterator emplace(Args &&... args)
     { return this->emplaceEqual(spectator::forward<Args>(args)...); }

@@ -9,14 +9,11 @@
 
 namespace spectator {
 
-// Building objects in memory that does not have any objects in it yet.
-//
-// With the normal copy(), the destination must already have objects, because it
-// assigns to them. You cannot assign to something that was never created.
+// Building objects in memory that does not have any objects yet. The normal copy()
+// cannot do that, because it assigns to objects that already exist.
 
-// Remembers what was built so far. If building one of the objects throws an
-// exception, then done() is never reached, and the destructor of this class
-// removes the ones that were already there.
+// Remembers what was built so far. If something throws, done() is never reached,
+// and the destructor destroys those objects.
 template<typename Iterator>
 class UninitializedGuard {
 public:
@@ -91,8 +88,8 @@ Iterator uninitialized_fill_n(Iterator first, Size count, const T &value)
     return guard.done();
 }
 
-// Builds a new object each time you write through it. With this, any function
-// that writes to an iterator can be used on uninitialized memory.
+// Builds a new object each time you write through it. That way, normal algorithms
+// work on uninitialized memory.
 template<typename OutIterator, typename T>
 class raw_storage_iterator : public iterator<output_iterator_tag, void, void, void, void> {
 public:
@@ -112,10 +109,9 @@ private:
     OutIterator out_;
 };
 
-// Finds the first place in a block of memory that is lined up well enough. An
-// alignment of 8 means that the address must be a multiple of 8. If "size"
-// bytes fit there, this updates "pointer" and "space", and returns the pointer.
-// If not, it changes nothing and returns null.
+// Finds the first address in a block of memory that is a multiple of the
+// alignment. If "size" bytes fit there, updates "pointer" and "space", and returns
+// the pointer. If not, returns null.
 inline void *align(size_t alignment, size_t size, void *&pointer, size_t &space)
 {
     const size_t misalignment = reinterpret_cast<size_t>(pointer) % alignment;

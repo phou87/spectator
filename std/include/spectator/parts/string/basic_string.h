@@ -2,17 +2,15 @@
 #define SPECTATOR_BASIC_STRING
 
 #include "../../initializer_list"
+#include "../../vector"
 #include "../basic_types.h"
 #include "../functional/hash.h"
 #include "../iterator/iterator_traits.h"
 #include "../iterator/reverse_iterator.h"
 #include "../memory/allocator.h"
-#include "../memory/allocator_traits.h"
 #include "../throw_errors.h"
 #include "../type_traits/logic.h"
-#include "../type_traits/type_relationships.h"
 #include "../utility/move_forward.h"
-#include "../utility/swap.h"
 #include "char_traits.h"
 
 namespace spectator {
@@ -20,30 +18,23 @@ namespace spectator {
 // You normally use this under the name "string", which is short for
 // basic_string<char>.
 //
-// Most strings in a program are short, and getting memory takes time. So the
-// string object has a small array inside of it. Text that fits is stored in
-// there, and only longer text goes in a separate block of memory. This is the
-// "small string optimization". Either way, data_ points to the text:
+// The text is in a vector, with an extra 0 at the end that does not count for the
+// size. C functions expect that:
 //
-//     short text:   data_ --> small_ (inside the object itself)
-//     long text:    data_ --> a block that we got from the allocator
+//     string("cat")   text_:  [ c ][ a ][ t ][ 0 ]
 //
-// After the text there is always one more character, with value 0. It does not
-// count for the size. It is there because C functions expect it.
+// A new string does not have the 0 yet. Then the vector is completely empty.
 template<typename Char, typename Traits = char_traits<Char>, typename Alloc = allocator<Char>>
 class basic_string {
 private:
-    typedef allocator_traits<Alloc> AllocTraits;
-
-    static_assert(is_same<typename AllocTraits::pointer, Char *>::value,
-        "Spectator's containers only support allocators that use ordinary pointers");
+    typedef vector<Char, Alloc> CharList;
 
 public:
     typedef Traits traits_type;
     typedef Char value_type;
     typedef Alloc allocator_type;
-    typedef typename AllocTraits::size_type size_type;
-    typedef typename AllocTraits::difference_type difference_type;
+    typedef typename CharList::size_type size_type;
+    typedef typename CharList::difference_type difference_type;
     typedef Char &reference;
     typedef const Char &const_reference;
     typedef Char *pointer;
@@ -53,17 +44,16 @@ public:
     typedef spectator::reverse_iterator<iterator> reverse_iterator;
     typedef spectator::reverse_iterator<const_iterator> const_reverse_iterator;
 
-    // The largest possible number. It means "not found" when a function
-    // returns it, and "until the end" when you pass it as a count.
+    // The largest number. It means "not found" when a function returns it, and "until
+    // the end" when you pass it as a count.
     static constexpr size_type npos = static_cast<size_type>(-1);
 
-    // ---- Creating ----
+    // ---- Creating, copying and moving ----
+    //
+    // The vector does the copying, moving and assigning.
 
-    basic_string() : basic_string(Alloc()) { }
-
-    explicit basic_string(const Alloc &alloc)
-        : alloc_(alloc), data_(small_), size_(0), capacity_(SMALL_CAPACITY)
-    { small_[0] = Char(); }
+    basic_string() { }
+    explicit basic_string(const Alloc &alloc) : text_(alloc) { }
 
     basic_string(const Char *text, const Alloc &alloc = Alloc()) : basic_string(alloc)
     { append(text); }
@@ -88,59 +78,19 @@ public:
     basic_string(initializer_list<Char> list, const Alloc &alloc = Alloc()) : basic_string(alloc)
     { append(list); }
 
-    basic_string(const basic_string &other)
-        : basic_string(AllocTraits::select_on_container_copy_construction(other.alloc_))
-    { append(other); }
+    basic_string(const basic_string &other) = default;
+    basic_string(basic_string &&other) = default;
 
-    basic_string(const basic_string &other, const Alloc &alloc) : basic_string(alloc)
-    { append(other); }
+    basic_string(const basic_string &other, const Alloc &alloc)
+        : text_(other.text_, alloc) { }
 
-    basic_string(basic_string &&other) noexcept : basic_string(spectator::move(other.alloc_))
-    { takeTextFrom(other); }
-
-    basic_string(basic_string &&other, const Alloc &alloc) : basic_string(alloc)
-    {
-        if (alloc_ == other.alloc_) {
-            takeTextFrom(other);
-        } else {
-            append(other);
-            other.clear();
-        }
-    }
-
-    ~basic_string() { releaseMemory(); }
+    basic_string(basic_string &&other, const Alloc &alloc)
+        : text_(spectator::move(other.text_), alloc) { }
 
     // ---- Assigning ----
 
-    basic_string &operator=(const basic_string &other)
-    {
-        if (this == &other) return *this;
-
-        typedef typename AllocTraits::propagate_on_container_copy_assignment Propagate;
-        if (Propagate::value && !(alloc_ == other.alloc_)) releaseMemory();
-        copyAllocator(alloc_, other.alloc_, Propagate());
-        return assign(other.data_, other.size_);
-    }
-
-    basic_string &operator=(basic_string &&other)
-    noexcept(AllocTraits::propagate_on_container_move_assignment::value)
-    {
-        if (this == &other) return *this;
-
-        typedef typename AllocTraits::propagate_on_container_move_assignment Propagate;
-        if (!Propagate::value && !(alloc_ == other.alloc_)) {
-            // The other block belongs to a different allocator, so we cannot
-            // take it over. We have to copy the text.
-            assign(other.data_, other.size_);
-            other.clear();
-            return *this;
-        }
-
-        releaseMemory();
-        moveAllocator(alloc_, other.alloc_, Propagate());
-        takeTextFrom(other);
-        return *this;
-    }
+    basic_string &operator=(const basic_string &other) = default;
+    basic_string &operator=(basic_string &&other) = default;
 
     basic_string &operator=(const Char *text) { return assign(text); }
     basic_string &operator=(Char c) { return assign(1, c); }
@@ -153,16 +103,16 @@ public:
     { return *this = spectator::move(other); }
 
     basic_string &assign(const basic_string &other, size_type start, size_type count)
-    { return replace(0, size_, other, start, count); }
+    { return replace(0, size(), other, start, count); }
 
     basic_string &assign(const Char *text, size_type count)
-    { return replace(0, size_, text, count); }
+    { return replace(0, size(), text, count); }
 
     basic_string &assign(const Char *text)
-    { return replace(0, size_, text); }
+    { return replace(0, size(), text); }
 
     basic_string &assign(size_type count, Char c)
-    { return replace(0, size_, count, c); }
+    { return replace(0, size(), count, c); }
 
     template<typename InputIterator,
              typename = typename enable_if<IsIterator<InputIterator>::value>::type>
@@ -172,14 +122,14 @@ public:
     basic_string &assign(initializer_list<Char> list)
     { return assign(list.begin(), list.size()); }
 
-    allocator_type get_allocator() const noexcept { return alloc_; }
+    allocator_type get_allocator() const noexcept { return text_.get_allocator(); }
 
     // ---- Iterators ----
 
-    iterator begin() noexcept { return data_; }
-    iterator end() noexcept { return data_ + size_; }
-    const_iterator begin() const noexcept { return data_; }
-    const_iterator end() const noexcept { return data_ + size_; }
+    iterator begin() noexcept { return text_.data(); }
+    iterator end() noexcept { return begin() + size(); }
+    const_iterator begin() const noexcept { return text_.data(); }
+    const_iterator end() const noexcept { return begin() + size(); }
     const_iterator cbegin() const noexcept { return begin(); }
     const_iterator cend() const noexcept { return end(); }
 
@@ -192,119 +142,114 @@ public:
 
     // ---- Size ----
 
-    size_type size() const noexcept { return size_; }
-    size_type length() const noexcept { return size_; }
-    size_type capacity() const noexcept { return capacity_; }
-    size_type max_size() const noexcept { return AllocTraits::max_size(alloc_) - 1; }
-    bool empty() const noexcept { return size_ == 0; }
+    size_type size() const noexcept { return text_.empty() ? 0 : text_.size() - 1; }
+    size_type length() const noexcept { return size(); }
+    size_type capacity() const noexcept { return text_.capacity() == 0 ? 0 : text_.capacity() - 1; }
+    size_type max_size() const noexcept { return text_.max_size() - 1; }
+    bool empty() const noexcept { return size() == 0; }
 
     void resize(size_type count, Char c = Char())
     {
-        if (count > size_) append(count - size_, c);
-        else setSize(count);
+        if (count > size()) append(count - size(), c);
+        else erase(count);
     }
 
-    // Makes sure there is room for this many characters. Asking for less than
-    // there is now means that you want the string to use less memory.
+    // Makes room for this many characters in total.
     void reserve(size_type capacity = 0)
     {
         if (capacity > max_size()) throwLengthError("string: too many characters");
-        if (capacity < size_) capacity = size_;
-
-        if (capacity <= SMALL_CAPACITY) {
-            if (!isSmall()) moveIntoObject();
-        } else if (capacity != capacity_) {
-            changeCapacity(capacity);
-        }
+        text_.reserve(capacity + 1);
     }
 
-    void shrink_to_fit() { reserve(); }
-    void clear() noexcept { setSize(0); }
+    void shrink_to_fit() { text_.shrink_to_fit(); }
+    void clear() noexcept { text_.clear(); }
 
     // ---- Looking at characters ----
 
-    // Here, str[str.size()] is allowed. It gives you the 0 at the end.
-    reference operator[](size_type index) { return data_[index]; }
-    const_reference operator[](size_type index) const { return data_[index]; }
+    // str[str.size()] is allowed, and gives you the 0 at the end.
+    const_reference operator[](size_type index) const { return data()[index]; }
+    reference operator[](size_type index) { return const_cast<Char &>(data()[index]); }
 
     reference at(size_type index)
     {
-        if (index >= size_) throwOutOfRange("string::at: there is no character with this index");
-        return data_[index];
+        if (index >= size()) throwOutOfRange("string::at: there is no character with this index");
+        return (*this)[index];
     }
 
     const_reference at(size_type index) const
     {
-        if (index >= size_) throwOutOfRange("string::at: there is no character with this index");
-        return data_[index];
+        if (index >= size()) throwOutOfRange("string::at: there is no character with this index");
+        return (*this)[index];
     }
 
-    reference front() { return data_[0]; }
-    const_reference front() const { return data_[0]; }
-    reference back() { return data_[size_ - 1]; }
-    const_reference back() const { return data_[size_ - 1]; }
+    reference front() { return (*this)[0]; }
+    const_reference front() const { return (*this)[0]; }
+    reference back() { return (*this)[size() - 1]; }
+    const_reference back() const { return (*this)[size() - 1]; }
 
-    // The text as a C-style string, for functions that want one.
-    const Char *c_str() const noexcept { return data_; }
-    const Char *data() const noexcept { return data_; }
+    // The text as a C-style string, with the 0 at the end.
+    const Char *data() const noexcept { return text_.empty() ? &NO_TEXT : text_.data(); }
+    const Char *c_str() const noexcept { return data(); }
 
     basic_string substr(size_type start = 0, size_type count = npos) const
     {
         checkPosition(start);
-        return basic_string(data_ + start, limitCount(start, count));
+        return basic_string(data() + start, limitCount(start, count));
     }
 
-    // Copies characters to an array. It does not put a 0 at the end!
+    // Copies characters to an array, without a 0 at the end.
     size_type copy(Char *to, size_type count, size_type start = 0) const
     {
         checkPosition(start);
         count = limitCount(start, count);
-        Traits::copy(to, data_ + start, count);
+        Traits::copy(to, data() + start, count);
         return count;
     }
 
-    // ---- Changing: they all lead to one function ----
+    // ---- Changing ----
     //
-    // append() is replacing nothing at the end of the string by some text, and
-    // insert() is replacing nothing somewhere in the middle. So we only need
-    // to write replace(), and everything else can use that.
+    // Everything uses replace(). For example, insert() replaces nothing by some text.
 
     // Replaces "oldCount" characters, starting at "start", by this text.
     basic_string &replace(size_type start, size_type oldCount,
                           const Char *text, size_type count)
     {
-        // The text might be a part of this very string, as in s.append(s). It
-        // would then change while we were still using it. So make a copy.
-        if (data_ <= text && text < data_ + size_) {
-            basic_string copy(text, count, alloc_);
-            return replace(start, oldCount, copy.data_, count);
-        }
+        checkPosition(start);
+        oldCount = limitCount(start, oldCount);
+        if (count > max_size() - (size() - oldCount))
+            throwLengthError("string: too many characters");
 
-        Traits::copy(makeGap(start, oldCount, count), text, count);
+        // Copy it first, because it may be a part of this string.
+        const CharList added(text, text + count, get_allocator());
+
+        if (text_.empty()) text_.push_back(Char());   // The 0 at the end.
+        text_.erase(begin() + start, begin() + start + oldCount);
+        text_.insert(begin() + start, added.begin(), added.end());
         return *this;
     }
 
     basic_string &replace(size_type start, size_type oldCount, size_type count, Char c)
     {
-        Traits::assign(makeGap(start, oldCount, count), count, c);
-        return *this;
+        if (count > max_size() - size()) throwLengthError("string: too many characters");
+        const CharList added(count, c, get_allocator());
+        return replace(start, oldCount, added.data(), count);
     }
 
     basic_string &replace(size_type start, size_type oldCount, const Char *text)
     { return replace(start, oldCount, text, Traits::length(text)); }
 
     basic_string &replace(size_type start, size_type oldCount, const basic_string &other)
-    { return replace(start, oldCount, other.data_, other.size_); }
+    { return replace(start, oldCount, other.data(), other.size()); }
 
     basic_string &replace(size_type start, size_type oldCount, const basic_string &other,
                           size_type otherStart, size_type count)
     {
         other.checkPosition(otherStart);
-        return replace(start, oldCount, other.data_ + otherStart,
+        return replace(start, oldCount, other.data() + otherStart,
                        other.limitCount(otherStart, count));
     }
 
-    // The same, but with iterators to say what to replace.
+    // The same, with iterators to say what to replace.
 
     basic_string &replace(const_iterator first, const_iterator last,
                           const Char *text, size_type count)
@@ -327,39 +272,29 @@ public:
     basic_string &replace(const_iterator first, const_iterator last,
                           InputIterator newFirst, InputIterator newLast)
     {
-        // Collect the characters first. We then know how many there are, and
-        // it does not matter if they come from this string.
-        basic_string text(alloc_);
-        for (; newFirst != newLast; ++newFirst)
-            text.push_back(*newFirst);
-        return replace(first, last, text);
+        const CharList added(newFirst, newLast, get_allocator());
+        return replace(first, last, added.data(), added.size());
     }
 
     // ---- Adding at the end ----
 
-    void push_back(Char c)
-    {
-        if (size_ == capacity_) makeRoomFor(size_ + 1);
-        data_[size_] = c;
-        setSize(size_ + 1);
-    }
-
-    void pop_back() { setSize(size_ - 1); }
+    void push_back(Char c) { append(1, c); }
+    void pop_back() { erase(size() - 1); }
 
     basic_string &append(const Char *text, size_type count)
-    { return replace(size_, 0, text, count); }
+    { return replace(size(), 0, text, count); }
 
     basic_string &append(const Char *text)
-    { return replace(size_, 0, text); }
+    { return replace(size(), 0, text); }
 
     basic_string &append(const basic_string &other)
-    { return replace(size_, 0, other); }
+    { return replace(size(), 0, other); }
 
     basic_string &append(const basic_string &other, size_type start, size_type count)
-    { return replace(size_, 0, other, start, count); }
+    { return replace(size(), 0, other, start, count); }
 
     basic_string &append(size_type count, Char c)
-    { return replace(size_, 0, count, c); }
+    { return replace(size(), 0, count, c); }
 
     template<typename InputIterator,
              typename = typename enable_if<IsIterator<InputIterator>::value>::type>
@@ -372,12 +307,7 @@ public:
     basic_string &operator+=(const basic_string &other) { return append(other); }
     basic_string &operator+=(const Char *text) { return append(text); }
     basic_string &operator+=(initializer_list<Char> list) { return append(list); }
-
-    basic_string &operator+=(Char c)
-    {
-        push_back(c);
-        return *this;
-    }
+    basic_string &operator+=(Char c) { return append(1, c); }
 
     // ---- Adding in the middle ----
 
@@ -422,10 +352,7 @@ public:
     // ---- Removing ----
 
     basic_string &erase(size_type start = 0, size_type count = npos)
-    {
-        makeGap(start, count, 0);
-        return *this;
-    }
+    { return replace(start, count, data(), 0); }
 
     iterator erase(const_iterator position)
     { return erase(position, position + 1); }
@@ -437,30 +364,17 @@ public:
         return begin() + start;
     }
 
-    void swap(basic_string &other)
-    {
-        if (this == &other) return;
-
-        swapAllocators(alloc_, other.alloc_,
-                       typename AllocTraits::propagate_on_container_swap());
-
-        // The allocators are the same now, or else this is not allowed. So
-        // for the "temporary" string it does not matter which one we use.
-        basic_string temporary(alloc_);
-        temporary.takeTextFrom(*this);
-        takeTextFrom(other);
-        other.takeTextFrom(temporary);
-    }
+    void swap(basic_string &other) { text_.swap(other.text_); }
 
     // ---- Searching ----
     //
-    // All of these return an index, or npos if there is nothing to find.
+    // These return an index, or npos if there is nothing to find.
 
     // The first place, from "start" onwards, where this text appears.
     size_type find(const Char *text, size_type start, size_type count) const
     {
-        for (size_type i = start; i <= size_ && count <= size_ - i; ++i)
-            if (Traits::compare(data_ + i, text, count) == 0)
+        for (size_type i = start; i <= size() && count <= size() - i; ++i)
+            if (Traits::compare(data() + i, text, count) == 0)
                 return i;
         return npos;
     }
@@ -469,7 +383,7 @@ public:
     { return find(text, start, Traits::length(text)); }
 
     size_type find(const basic_string &text, size_type start = 0) const noexcept
-    { return find(text.data_, start, text.size_); }
+    { return find(text.data(), start, text.size()); }
 
     size_type find(Char c, size_type start = 0) const noexcept
     { return find(&c, start, 1); }
@@ -477,12 +391,12 @@ public:
     // The last place, up to and including "start", where this text appears.
     size_type rfind(const Char *text, size_type start, size_type count) const
     {
-        if (count > size_) return npos;
-        if (start > size_ - count) start = size_ - count;
+        if (count > size()) return npos;
+        if (start > size() - count) start = size() - count;
 
-        // An index cannot go below 0, so we count with one more than it.
+        // An index cannot go below 0, so i is one more than it.
         for (size_type i = start + 1; i > 0; --i)
-            if (Traits::compare(data_ + i - 1, text, count) == 0)
+            if (Traits::compare(data() + i - 1, text, count) == 0)
                 return i - 1;
         return npos;
     }
@@ -491,7 +405,7 @@ public:
     { return rfind(text, start, Traits::length(text)); }
 
     size_type rfind(const basic_string &text, size_type start = npos) const noexcept
-    { return rfind(text.data_, start, text.size_); }
+    { return rfind(text.data(), start, text.size()); }
 
     size_type rfind(Char c, size_type start = npos) const noexcept
     { return rfind(&c, start, 1); }
@@ -504,7 +418,7 @@ public:
     { return find_first_of(choices, start, Traits::length(choices)); }
 
     size_type find_first_of(const basic_string &choices, size_type start = 0) const noexcept
-    { return find_first_of(choices.data_, start, choices.size_); }
+    { return find_first_of(choices.data(), start, choices.size()); }
 
     size_type find_first_of(Char c, size_type start = 0) const noexcept
     { return find_first_of(&c, start, 1); }
@@ -517,7 +431,7 @@ public:
     { return find_first_not_of(choices, start, Traits::length(choices)); }
 
     size_type find_first_not_of(const basic_string &choices, size_type start = 0) const noexcept
-    { return find_first_not_of(choices.data_, start, choices.size_); }
+    { return find_first_not_of(choices.data(), start, choices.size()); }
 
     size_type find_first_not_of(Char c, size_type start = 0) const noexcept
     { return find_first_not_of(&c, start, 1); }
@@ -530,7 +444,7 @@ public:
     { return find_last_of(choices, start, Traits::length(choices)); }
 
     size_type find_last_of(const basic_string &choices, size_type start = npos) const noexcept
-    { return find_last_of(choices.data_, start, choices.size_); }
+    { return find_last_of(choices.data(), start, choices.size()); }
 
     size_type find_last_of(Char c, size_type start = npos) const noexcept
     { return find_last_of(&c, start, 1); }
@@ -543,148 +457,67 @@ public:
     { return find_last_not_of(choices, start, Traits::length(choices)); }
 
     size_type find_last_not_of(const basic_string &choices, size_type start = npos) const noexcept
-    { return find_last_not_of(choices.data_, start, choices.size_); }
+    { return find_last_not_of(choices.data(), start, choices.size()); }
 
     size_type find_last_not_of(Char c, size_type start = npos) const noexcept
     { return find_last_not_of(&c, start, 1); }
 
     // ---- Comparing ----
     //
-    // Returns less than 0 if this string comes first in the dictionary, more
-    // than 0 if the other text comes first, and 0 if they are equal.
+    // Returns less than 0 if this string comes first in the dictionary, more than 0 if
+    // the other text comes first, and 0 if they are equal.
 
     int compare(size_type start, size_type count, const Char *text, size_type textCount) const
     {
         checkPosition(start);
         count = limitCount(start, count);
 
-        int result = Traits::compare(data_ + start, text, count < textCount ? count : textCount);
+        int result = Traits::compare(data() + start, text, count < textCount ? count : textCount);
         if (result != 0) return result;
 
-        // One is the beginning of the other. Then the shorter one goes first.
+        // One is the beginning of the other. The shorter one goes first.
         if (count < textCount) return -1;
         if (count > textCount) return 1;
         return 0;
     }
 
     int compare(const basic_string &other) const noexcept
-    { return compare(0, size_, other.data_, other.size_); }
+    { return compare(0, size(), other.data(), other.size()); }
 
     int compare(size_type start, size_type count, const basic_string &other) const
-    { return compare(start, count, other.data_, other.size_); }
+    { return compare(start, count, other.data(), other.size()); }
 
     int compare(size_type start, size_type count, const basic_string &other,
                 size_type otherStart, size_type otherCount) const
     {
         other.checkPosition(otherStart);
-        return compare(start, count, other.data_ + otherStart,
+        return compare(start, count, other.data() + otherStart,
                        other.limitCount(otherStart, otherCount));
     }
 
     int compare(const Char *text) const
-    { return compare(0, size_, text, Traits::length(text)); }
+    { return compare(0, size(), text, Traits::length(text)); }
 
     int compare(size_type start, size_type count, const Char *text) const
     { return compare(start, count, text, Traits::length(text)); }
 
 private:
-    // The object has room for 16 bytes of text, including the 0 at the end.
-    static constexpr size_type SMALL_CAPACITY = sizeof(Char) < 8 ? 16 / sizeof(Char) - 1 : 1;
-
-    bool isSmall() const noexcept { return data_ == small_; }
-
-    // Everything that changes the size goes through here, so that the 0 at
-    // the end is always in the right place.
-    void setSize(size_type size) noexcept
-    {
-        size_ = size;
-        data_[size] = Char();
-    }
+    static constexpr Char NO_TEXT = Char();   // For a string without the 0.
 
     void checkPosition(size_type start) const
-    { if (start > size_) throwOutOfRange("string: this position is past the end"); }
+    { if (start > size()) throwOutOfRange("string: this position is past the end"); }
 
-    // How many characters can we really use, if someone asks for "count"?
+    // How many characters are there really, if someone asks for "count"?
     size_type limitCount(size_type start, size_type count) const noexcept
-    { return count < size_ - start ? count : size_ - start; }
+    { return count < size() - start ? count : size() - start; }
 
-    // Goes back to being an empty string that uses no extra memory.
-    void releaseMemory() noexcept
-    {
-        if (!isSmall()) AllocTraits::deallocate(alloc_, data_, capacity_ + 1);
-        data_ = small_;
-        capacity_ = SMALL_CAPACITY;
-        setSize(0);
-    }
-
-    // This string must be empty, and use no extra memory.
-    void takeTextFrom(basic_string &other) noexcept
-    {
-        if (other.isSmall()) {
-            Traits::copy(small_, other.small_, other.size_);
-        } else {
-            data_ = other.data_;
-            capacity_ = other.capacity_;
-            other.data_ = other.small_;
-            other.capacity_ = SMALL_CAPACITY;
-        }
-        setSize(other.size_);
-        other.setSize(0);
-    }
-
-    // Moves the text to a new block that has room for this many characters.
-    void changeCapacity(size_type capacity)
-    {
-        Char *newData = AllocTraits::allocate(alloc_, capacity + 1);
-        Traits::copy(newData, data_, size_ + 1);   // The + 1 is for the 0 at the end.
-        if (!isSmall()) AllocTraits::deallocate(alloc_, data_, capacity_ + 1);
-        data_ = newData;
-        capacity_ = capacity;
-    }
-
-    void moveIntoObject() noexcept
-    {
-        Char *oldData = data_;
-        Traits::copy(small_, oldData, size_ + 1);
-        AllocTraits::deallocate(alloc_, oldData, capacity_ + 1);
-        data_ = small_;
-        capacity_ = SMALL_CAPACITY;
-    }
-
-    // Makes sure that a string of this size fits. As in vector, we at least
-    // double the capacity, so that this does not have to happen often.
-    void makeRoomFor(size_type size)
-    {
-        if (size <= capacity_) return;
-        if (capacity_ > max_size() / 2) changeCapacity(max_size());
-        else changeCapacity(size < 2 * capacity_ ? 2 * capacity_ : size);
-    }
-
-    // Changes the "oldCount" characters at "start" into a gap of "newCount"
-    // characters, by moving the text that comes after it. Returns the gap,
-    // which you then have to fill.
-    Char *makeGap(size_type start, size_type oldCount, size_type newCount)
-    {
-        checkPosition(start);
-        oldCount = limitCount(start, oldCount);
-        if (newCount > max_size() - (size_ - oldCount))
-            throwLengthError("string: too many characters");
-
-        const size_type newSize = size_ - oldCount + newCount;
-        makeRoomFor(newSize);
-        Traits::move(data_ + start + newCount, data_ + start + oldCount,
-                     size_ - start - oldCount);
-        setSize(newSize);
-        return data_ + start;
-    }
-
-    // Finds the first character for which "is it one of the choices?" has the
-    // answer that we want.
+    // Finds the first character that is one of the choices, or (if "wanted" is false)
+    // that is not.
     size_type findForward(const Char *choices, size_type start, size_type count,
                           bool wanted) const
     {
-        for (size_type i = start; i < size_; ++i)
-            if ((Traits::find(choices, count, data_[i]) != nullptr) == wanted)
+        for (size_type i = start; i < size(); ++i)
+            if ((Traits::find(choices, count, data()[i]) != nullptr) == wanted)
                 return i;
         return npos;
     }
@@ -692,17 +525,13 @@ private:
     size_type findBackward(const Char *choices, size_type start, size_type count,
                            bool wanted) const
     {
-        for (size_type i = start < size_ ? start + 1 : size_; i > 0; --i)
-            if ((Traits::find(choices, count, data_[i - 1]) != nullptr) == wanted)
+        for (size_type i = start < size() ? start + 1 : size(); i > 0; --i)
+            if ((Traits::find(choices, count, data()[i - 1]) != nullptr) == wanted)
                 return i - 1;
         return npos;
     }
 
-    Alloc alloc_;
-    Char *data_;
-    size_type size_;
-    size_type capacity_;   // Not counting the 0 at the end.
-    Char small_[SMALL_CAPACITY + 1];
+    CharList text_;
 };
 
 template<typename Char, typename Traits, typename Alloc>
@@ -710,8 +539,7 @@ constexpr typename basic_string<Char, Traits, Alloc>::size_type
 basic_string<Char, Traits, Alloc>::npos;
 
 template<typename Char, typename Traits, typename Alloc>
-constexpr typename basic_string<Char, Traits, Alloc>::size_type
-basic_string<Char, Traits, Alloc>::SMALL_CAPACITY;
+constexpr Char basic_string<Char, Traits, Alloc>::NO_TEXT;
 
 typedef basic_string<char> string;
 typedef basic_string<wchar_t> wstring;
@@ -767,46 +595,6 @@ basic_string<Char, Traits, Alloc> operator+(Char a, const basic_string<Char, Tra
     return result;
 }
 
-// In "a + b + c", the result of "a + b" is a temporary string that nobody else
-// needs. So we can add c to that one, instead of making yet another copy.
-
-template<typename Char, typename Traits, typename Alloc>
-basic_string<Char, Traits, Alloc> operator+(
-    basic_string<Char, Traits, Alloc> &&a, const basic_string<Char, Traits, Alloc> &b)
-{ return spectator::move(a.append(b)); }
-
-template<typename Char, typename Traits, typename Alloc>
-basic_string<Char, Traits, Alloc> operator+(
-    const basic_string<Char, Traits, Alloc> &a, basic_string<Char, Traits, Alloc> &&b)
-{ return spectator::move(b.insert(0, a)); }
-
-template<typename Char, typename Traits, typename Alloc>
-basic_string<Char, Traits, Alloc> operator+(
-    basic_string<Char, Traits, Alloc> &&a, basic_string<Char, Traits, Alloc> &&b)
-{ return spectator::move(a.append(b)); }
-
-template<typename Char, typename Traits, typename Alloc>
-basic_string<Char, Traits, Alloc> operator+(basic_string<Char, Traits, Alloc> &&a, const Char *b)
-{ return spectator::move(a.append(b)); }
-
-template<typename Char, typename Traits, typename Alloc>
-basic_string<Char, Traits, Alloc> operator+(const Char *a, basic_string<Char, Traits, Alloc> &&b)
-{ return spectator::move(b.insert(0, a)); }
-
-template<typename Char, typename Traits, typename Alloc>
-basic_string<Char, Traits, Alloc> operator+(basic_string<Char, Traits, Alloc> &&a, Char b)
-{
-    a.push_back(b);
-    return spectator::move(a);
-}
-
-template<typename Char, typename Traits, typename Alloc>
-basic_string<Char, Traits, Alloc> operator+(Char a, basic_string<Char, Traits, Alloc> &&b)
-{
-    b.insert(b.begin(), a);
-    return spectator::move(b);
-}
-
 // ---- Comparing: with another string, or with a C-style string ----
 
 template<typename Char, typename Traits, typename Alloc>
@@ -857,7 +645,7 @@ template<typename Char, typename Traits, typename Alloc>
 bool operator>=(const basic_string<Char, Traits, Alloc> &a, const Char *b)
 { return a.compare(b) >= 0; }
 
-// With the C-style string on the left, we have to turn the question around.
+// With the C-style string on the left, we turn the question around.
 
 template<typename Char, typename Traits, typename Alloc>
 bool operator==(const Char *a, const basic_string<Char, Traits, Alloc> &b)
@@ -895,5 +683,7 @@ struct hash<basic_string<Char, char_traits<Char>, Alloc>> {
 };
 
 } // close namespace spectator
+
+#include "../../stdexcept"   // After string, because an exception has one inside.
 
 #endif

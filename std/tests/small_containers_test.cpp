@@ -51,6 +51,8 @@ int main()
     CHECK(ours::bitset<3>("101111").to_string() == "101" && ours::bitset<4>(255).count() == 4);
     CHECK(ours::bitset<4>(ours::string("xxoo"), 1, 3, 'o', 'x').to_ulong() == 4);
     CHECK_THROWS(ours::invalid_argument, ours::bitset<4>("102"));
+    CHECK(ours::bitset<4>(ours::string("11"), 2).none());
+    CHECK_THROWS(ours::out_of_range, ours::bitset<4>(ours::string("11"), 3));
     CHECK_THROWS(ours::overflow_error, (ours::bitset<65>(1) << 64).to_ulong());
     ours::unordered_set<ours::bitset<70>> bits = {ours::bitset<70>(1), ours::bitset<70>(1), ours::bitset<70>(2)};
     CHECK(bits.size() == 2);

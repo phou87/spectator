@@ -4,9 +4,7 @@
 
 // <set>: a collection of values that is always sorted.
 //
-// Finding, adding and removing values is quick, even if there are very many.
-// To see how that works, read parts/containers/sorted_tree.h. Nearly everything
-// a set can do is in there.
+// Most of it is in parts/containers/sorted_tree.h.
 
 #include "initializer_list"
 #include "parts/containers/sorted_tree.h"
@@ -20,7 +18,7 @@
 
 namespace spectator {
 
-// Every value is there at most once. If you insert it again, nothing happens.
+// Every value is there at most once.
 template<typename T, typename Compare = less<T>, typename Alloc = allocator<T>>
 class set : public SortedTree<T, KeyIsWholeValue<T>, Compare, Alloc, true> {
 private:
@@ -64,32 +62,28 @@ public:
 
     value_compare value_comp() const { return this->key_comp(); }
 
-    // Returns the position, and whether the value was added. If that is false,
-    // it was already there.
-    pair<iterator, bool> insert(const T &value) { return this->insertUnique(value); }
-    pair<iterator, bool> insert(T &&value) { return this->insertUnique(spectator::move(value)); }
+    // Returns the position, and whether it was added.
+    pair<iterator, bool> insert(const T &value) { return emplace(value); }
+    pair<iterator, bool> insert(T &&value) { return emplace(spectator::move(value)); }
 
-    // With a hint of where it might belong, which can make it faster.
-    iterator insert(const_iterator hint, const T &value)
-    { return this->insertUniqueNear(hint, value); }
+    // The hint could make this faster, but we ignore it.
+    iterator insert(const_iterator, const T &value)
+    { return insert(value).first; }
 
-    iterator insert(const_iterator hint, T &&value)
-    { return this->insertUniqueNear(hint, spectator::move(value)); }
+    iterator insert(const_iterator, T &&value)
+    { return insert(spectator::move(value)).first; }
 
-    // Values often come in sorted order. In that case, each of them belongs at
-    // the end, so that is a good hint.
     template<typename InputIterator,
              typename = typename enable_if<IsIterator<InputIterator>::value>::type>
     void insert(InputIterator first, InputIterator last)
     {
         for (; first != last; ++first)
-            insert(this->end(), *first);
+            emplace(*first);
     }
 
     void insert(initializer_list<T> values)
     { insert(values.begin(), values.end()); }
 
-    // Builds the new value out of these arguments.
     template<typename... Args>
     pair<iterator, bool> emplace(Args &&... args)
     { return this->emplaceUnique(spectator::forward<Args>(args)...); }
@@ -103,7 +97,7 @@ template<typename T, typename Compare, typename Alloc>
 void swap(set<T, Compare, Alloc> &a, set<T, Compare, Alloc> &b)
 { a.swap(b); }
 
-// A set in which the same value can be there more than once.
+// The same value can be there more than once.
 template<typename T, typename Compare = less<T>, typename Alloc = allocator<T>>
 class multiset : public SortedTree<T, KeyIsWholeValue<T>, Compare, Alloc, true> {
 private:
@@ -147,37 +141,34 @@ public:
 
     value_compare value_comp() const { return this->key_comp(); }
 
-    iterator insert(const T &value) { return this->insertEqual(value); }
-    iterator insert(T &&value) { return this->insertEqual(spectator::move(value)); }
+    iterator insert(const T &value) { return emplace(value); }
+    iterator insert(T &&value) { return emplace(spectator::move(value)); }
 
-    // With a hint of where it might belong, which can make it faster.
+    // Among equal elements, the new one goes as close to the hint as possible.
     iterator insert(const_iterator hint, const T &value)
-    { return this->insertEqualNear(hint, value); }
+    { return emplace_hint(hint, value); }
 
     iterator insert(const_iterator hint, T &&value)
-    { return this->insertEqualNear(hint, spectator::move(value)); }
+    { return emplace_hint(hint, spectator::move(value)); }
 
-    // Values often come in sorted order. In that case, each of them belongs at
-    // the end, so that is a good hint.
     template<typename InputIterator,
              typename = typename enable_if<IsIterator<InputIterator>::value>::type>
     void insert(InputIterator first, InputIterator last)
     {
         for (; first != last; ++first)
-            insert(this->end(), *first);
+            emplace(*first);
     }
 
     void insert(initializer_list<T> values)
     { insert(values.begin(), values.end()); }
 
-    // Builds the new value out of these arguments.
     template<typename... Args>
     iterator emplace(Args &&... args)
-    { return this->emplaceEqual(spectator::forward<Args>(args)...); }
+    { return this->emplaceEqual(this->end(), spectator::forward<Args>(args)...); }
 
     template<typename... Args>
     iterator emplace_hint(const_iterator hint, Args &&... args)
-    { return this->emplaceEqualNear(hint, spectator::forward<Args>(args)...); }
+    { return this->emplaceEqual(hint, spectator::forward<Args>(args)...); }
 };
 
 template<typename T, typename Compare, typename Alloc>

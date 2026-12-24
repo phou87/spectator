@@ -6,10 +6,7 @@
 #include "integral_constant.h"
 #include "logic.h"
 
-// "What kind of type is this?"
-//
-// Every type in C++ belongs to exactly one of the kinds in this file, so for
-// any T exactly one of these traits is true.
+// "What kind of type is this?" For any type, exactly one of these is true.
 
 namespace spectator {
 
@@ -117,9 +114,8 @@ struct is_const : public false_type { };
 template<typename T>
 struct is_const<T const> : public true_type { };
 
-// If you add const to a type, it becomes const... unless the type is a
-// function or a reference, where the compiler drops the const again. So: if
-// it refuses to become const and it is not a reference, it is a function.
+// Any type can become const, except for functions and references. So if it cannot,
+// and it is not a reference, then it is a function.
 template<typename T>
 struct is_function : public integral_constant<
     bool, !is_const<T const>::value && !is_reference<T>::value
@@ -153,15 +149,13 @@ struct is_member_object_pointer : public integral_constant<
 
 // ---- Classes, unions and enums ----
 
-// Inside the language a union looks just like a class, so only the compiler
-// can tell them apart. Names that start with two underscores, like this one,
-// are questions that the compiler answers for us. g++ and clang both have it.
+// A union looks just like a class, so only the compiler can tell. Names with two
+// underscores in front are questions that the compiler answers.
 template<typename T>
 struct is_union : public integral_constant<bool, __is_union(T)> { };
 
-// Only classes and unions can have members. So we try to write down the type
-// "pointer to a member of T". If that is not a valid type, then the first
-// overload drops out and the second one, which accepts anything, is chosen.
+// Only classes and unions can have members. If "pointer to a member of T" is not a
+// valid type, the first overload drops out, and the second one accepts anything.
 struct IsClassOrUnionHelper {
     template<typename T>
     static true_type test(int T::*);

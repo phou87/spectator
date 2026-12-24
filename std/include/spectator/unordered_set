@@ -4,8 +4,7 @@
 
 // <unordered_set>: a collection of values, in no particular order.
 //
-// It can do the same as a set, and is usually faster, but it is not sorted. It
-// uses hashing. To see how that works, read parts/containers/hash_table.h.
+// Most of it is in parts/containers/hash_table.h.
 
 #include "initializer_list"
 #include "parts/containers/hash_table.h"
@@ -20,7 +19,7 @@
 
 namespace spectator {
 
-// Every value is there at most once. If you insert it again, nothing happens.
+// Every value is there at most once.
 template<typename T, typename Hash = hash<T>, typename Equal = equal_to<T>,
          typename Alloc = allocator<T>>
 class unordered_set : public HashTable<T, KeyIsWholeValue<T>, Hash, Equal, Alloc, true> {
@@ -69,12 +68,11 @@ public:
         return *this;
     }
 
-    // Returns the position, and whether the value was added. If that is false,
-    // it was already there.
-    pair<iterator, bool> insert(const T &value) { return this->insertUnique(value); }
-    pair<iterator, bool> insert(T &&value) { return this->insertUnique(spectator::move(value)); }
+    // Returns the position, and whether it was added.
+    pair<iterator, bool> insert(const T &value) { return emplace(value); }
+    pair<iterator, bool> insert(T &&value) { return emplace(spectator::move(value)); }
 
-    // The hint is there to match the sorted containers. It is of no use to us.
+    // The hint is only there to match the sorted containers.
     iterator insert(const_iterator, const T &value)
     { return insert(value).first; }
 
@@ -86,13 +84,12 @@ public:
     void insert(InputIterator first, InputIterator last)
     {
         for (; first != last; ++first)
-            insert(*first);
+            emplace(*first);
     }
 
     void insert(initializer_list<T> values)
     { insert(values.begin(), values.end()); }
 
-    // Builds the new value out of these arguments.
     template<typename... Args>
     pair<iterator, bool> emplace(Args &&... args)
     { return this->emplaceUnique(spectator::forward<Args>(args)...); }
@@ -107,7 +104,7 @@ void swap(unordered_set<T, Hash, Equal, Alloc> &a,
           unordered_set<T, Hash, Equal, Alloc> &b)
 { a.swap(b); }
 
-// A set in which the same value can be there more than once.
+// The same value can be there more than once.
 template<typename T, typename Hash = hash<T>, typename Equal = equal_to<T>,
          typename Alloc = allocator<T>>
 class unordered_multiset : public HashTable<T, KeyIsWholeValue<T>, Hash, Equal, Alloc, true> {
@@ -156,10 +153,10 @@ public:
         return *this;
     }
 
-    iterator insert(const T &value) { return this->emplaceEqual(value); }
-    iterator insert(T &&value) { return this->emplaceEqual(spectator::move(value)); }
+    iterator insert(const T &value) { return emplace(value); }
+    iterator insert(T &&value) { return emplace(spectator::move(value)); }
 
-    // The hint is there to match the sorted containers. It is of no use to us.
+    // The hint is only there to match the sorted containers.
     iterator insert(const_iterator, const T &value)
     { return insert(value); }
 
@@ -171,13 +168,12 @@ public:
     void insert(InputIterator first, InputIterator last)
     {
         for (; first != last; ++first)
-            insert(*first);
+            emplace(*first);
     }
 
     void insert(initializer_list<T> values)
     { insert(values.begin(), values.end()); }
 
-    // Builds the new value out of these arguments.
     template<typename... Args>
     iterator emplace(Args &&... args)
     { return this->emplaceEqual(spectator::forward<Args>(args)...); }

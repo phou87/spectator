@@ -8,13 +8,12 @@ namespace spectator {
 
 // ---- The kinds of iterator ----
 //
-// An iterator points at an element of a sequence, and can step to the next
-// one. How much more it can do depends on its kind. Each kind can do all that
-// the one before it can, and that is exactly what inheritance expresses.
+// An iterator points at an element, and can step to the next one. Each kind can do
+// all that the one before it can, and more.
 //
-// These classes are empty. They are used as labels ("tags"): by writing one
-// overload for each tag, a function can use the fastest method that a given
-// iterator allows. See advance() for an example.
+// These classes are empty. They are labels: a function can have an overload for
+// each, to use the fastest method that an iterator allows. See advance() for an
+// example.
 
 struct input_iterator_tag { };                                              // Read once, going forward.
 struct output_iterator_tag { };                                             // Write once, going forward.
@@ -25,12 +24,10 @@ struct random_access_iterator_tag : public bidirectional_iterator_tag { };  // C
 // ---- iterator_traits ----
 //
 // Answers questions about an iterator, such as "what is the type of the
-// elements?". Most iterators are classes with the answers inside them. But a
-// plain pointer is an iterator too, and pointers cannot have member types. So
-// everybody asks iterator_traits, which knows about both.
+// elements?". Most iterators have the answers inside them, but a pointer is an
+// iterator too, and it cannot have member types.
 
-// If the type does not have the answers, then it is not an iterator, and we
-// leave iterator_traits empty.
+// Not an iterator, so there are no answers.
 template<typename Iterator, typename = void>
 struct IteratorTraitsHelper { };
 
@@ -81,9 +78,8 @@ struct iterator {
     typedef Reference reference;
 };
 
-// Is this type an iterator at all? Containers need to know, because without
-// this check vector<int>(5, 1) would match the constructor that takes a pair
-// of iterators, instead of the one that means "five ones".
+// Is this type an iterator at all? Without this check, vector<int>(5, 1) would use
+// the constructor for a pair of iterators, and not the one for "five ones".
 template<typename T, typename = void>
 struct IsIterator : public false_type { };
 

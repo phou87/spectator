@@ -68,7 +68,7 @@ struct is_placeholder<T const> : public is_placeholder<T> { };
 //     auto half = bind(divide, _1, 2);
 //     half(10);                               // The same as divide(10, 2).
 //
-// These days, a lambda is nearly always easier to read:
+// A lambda is nearly always easier to read:
 //
 //     auto half = [](int x) { return divide(x, 2); };
 
@@ -84,9 +84,9 @@ struct is_bind_expression<BoundFunction<Function, BoundArgs...>> : public true_t
 template<typename T>
 struct is_bind_expression<T const> : public is_bind_expression<T> { };
 
-// When you call half(10), we have two sets of arguments: the ones that were
-// given to bind, and the ones that are given now. For each of the first set,
-// select() decides what the function should really get.
+// There are two sets of arguments: the ones that were given to bind, and the ones
+// that are given now. For each of the first set, select() decides what the
+// function gets.
 
 // An ordinary value: pass that.
 template<typename Bound, bool IsPlaceholder = is_placeholder<Bound>::value != 0,
@@ -120,8 +120,7 @@ struct ArgumentSelector<Bound, true, false> {
     }
 };
 
-// Another bind: call that one first, with the same arguments, and pass on what
-// it returns.
+// Another bind: call that one first, with the same arguments.
 template<typename Bound>
 struct ArgumentSelector<Bound, false, true> {
     template<typename CallArgs>
@@ -199,8 +198,8 @@ bind(Function &&function, Args &&... args)
         spectator::forward<Function>(function), spectator::forward<Args>(args)...);
 }
 
-// With bind<Result>(...), you choose the type of the result yourself. For that,
-// we wrap the function in one that does the conversion.
+// bind<Result>(...) lets you choose the type of the result. This does the
+// conversion.
 template<typename Result, typename Function>
 class ConvertResult {
 public:

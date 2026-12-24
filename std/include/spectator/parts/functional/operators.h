@@ -3,8 +3,8 @@
 
 namespace spectator {
 
-// Function objects for the other operators. (See comparisons.h for == and <.)
-// For example, this multiplies all numbers in v:
+// Function objects for the other operators. For example, this multiplies all
+// numbers:
 //
 //     accumulate(v.begin(), v.end(), 1, multiplies<int>())
 
@@ -110,8 +110,8 @@ struct bit_xor {
 
 // ---- Turning a question around ----
 
-// not1(isEven) gives a function that says whether a number is not even. This
-// only works on function objects that have an argument_type inside them.
+// not1(isEven) gives a function that says whether a number is not even. This only
+// works with function objects that have an argument_type.
 template<typename Predicate>
 class unary_negate {
 public:

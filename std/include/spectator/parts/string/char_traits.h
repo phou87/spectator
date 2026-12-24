@@ -5,13 +5,11 @@
 
 namespace spectator {
 
-// The basic operations on characters, and on arrays of characters.
-//
-// You can give basic_string a different class like this one, for example to
-// make strings that treat "A" and "a" as equal.
+// The basic operations on characters, and on arrays of characters. You can give
+// basic_string your own version, for example to make "A" and "a" equal.
 
-// For each type of character, an integer type that can hold every character
-// plus one extra value, eof(), that means "there are no more characters".
+// For each type of character, an integer that can hold every character plus one
+// extra value, eof(), for "there are no more characters".
 template<typename Char> struct IntegerForChar { typedef long long type; };
 template<> struct IntegerForChar<char>        { typedef int type; };
 template<> struct IntegerForChar<char16_t>    { typedef unsigned int type; };
@@ -38,8 +36,8 @@ struct char_traits {
         return count;
     }
 
-    // Returns less than 0 if a comes first, more than 0 if b comes first, and
-    // 0 if they are equal.
+    // Returns less than 0 if a comes first, more than 0 if b does, and 0 if they
+    // are equal.
     static int compare(const Char *a, const Char *b, size_t count)
     {
         for (size_t i = 0; i < count; ++i) {
@@ -64,9 +62,8 @@ struct char_traits {
         return to;
     }
 
-    // Like copy, but the two may overlap. If we are moving to a place further
-    // along, then we have to start at the end. Otherwise, we would overwrite
-    // characters before we have copied them.
+    // Like copy, but the two may overlap. To move characters further along, start
+    // at the end, or else we would overwrite some before copying them.
     static Char *move(Char *to, const Char *from, size_t count)
     {
         if (to < from) {
@@ -95,8 +92,7 @@ struct char_traits {
     static constexpr bool eq_int_type(int_type a, int_type b) noexcept { return a == b; }
 };
 
-// A char can be negative on some computers, but the standard wants it to be
-// treated as a number from 0 to 255 in these two.
+// A char can be negative on some computers. These two treat it as 0 to 255.
 
 template<>
 constexpr int char_traits<char>::to_int_type(char c) noexcept

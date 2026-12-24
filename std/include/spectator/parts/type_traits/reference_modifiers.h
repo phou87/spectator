@@ -23,16 +23,15 @@ struct remove_reference<T &&> {
     typedef T type;
 };
 
-// Is "T &" a type that is allowed to exist? The answer is no for void, and for
-// member function types such as "void() const".
+// Can "T &" exist? It cannot for void, or for types such as "void() const".
 template<typename T, typename = void>
 struct CanBeReferenced : public false_type { };
 
 template<typename T>
 struct CanBeReferenced<T, typename VoidType<T &>::type> : public true_type { };
 
-// Adding && to something that is already a T& gives T&, not T&&. The language
-// calls this "reference collapsing", and it is what makes forward() work.
+// Adding && to a T& gives T&, not T&&. This is called "reference collapsing", and
+// it is what makes forward() work.
 template<typename T, bool = CanBeReferenced<T>::value>
 struct AddReferenceHelper {
     typedef T &lvalue;
@@ -55,9 +54,8 @@ struct add_rvalue_reference {
     typedef typename AddReferenceHelper<T>::rvalue type;
 };
 
-// Pretends to give you a T, without needing to know how to construct one. It
-// has no body, so it can never be called. It is only for use inside decltype,
-// sizeof and noexcept, which look at an expression without running it.
+// Pretends to give you a T, without having to construct one. It has no body, so
+// you can only use it where the code does not run, such as in decltype.
 template<typename T>
 typename add_rvalue_reference<T>::type declval() noexcept;
 

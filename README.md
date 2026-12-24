@@ -4,6 +4,8 @@ A version of the C++ standard library that is easy to read, for people who are n
 
 The real standard library is hard to read. It has to be as fast as possible, work with every compiler, and avoid every name that you might use yourself, so it is full of `_Ugly__Names` and macros. This one does the same things (nearly everything in the core of the **C++11** library), but it is written to be read. Every file starts by explaining the idea behind it.
 
+If we can choose between simple code and slightly faster code, we take the simple code. Only the big differences stay: finding something in a `set` still takes a few steps, even if it has a million elements.
+
 Use it to find out how things work. For real programs, use the real one.
 
 ## Trying it
@@ -70,7 +72,11 @@ Works differently:
 - `shared_ptr` counts its owners with an ordinary number. So don't share one between threads.
 - `set` and `map` use an AVL tree, where most real libraries use a red-black tree. It does the same, and is easier to explain.
 - An empty deleter, comparison or allocator takes up a little space in the object. Real libraries use tricks to avoid that.
+- `vector<bool>` is an ordinary vector, and `bitset` is an array of `bool`. Real libraries pack 8 of them in a byte. So `vector<bool>` has no `flip()`, and you can't `hash` it.
+- `string` always gets memory from its allocator. Real libraries keep short text inside the object.
+- `sort` is a heap sort, where most real libraries use a mix of three methods.
 - `stable_sort` always needs extra memory.
+- `set`, `map` and the `unordered_` ones ignore the hint that you can give to `insert`. Only `multiset` and `multimap` use it.
 - Containers only work with allocators that use ordinary pointers.
 - Our algorithms work with our iterators and with pointers, but not with all iterators of the real library.
 

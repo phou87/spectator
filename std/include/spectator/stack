@@ -2,11 +2,10 @@
 #ifndef SPECTATOR_STACK
 #define SPECTATOR_STACK
 
-// <stack>: a pile of things. You can only add and remove at the top, so the
-// last one in is the first one out.
+// <stack>: a pile of things. The last one in is the first one out.
 //
-// It is a thin layer around another container, which does all the work. The
-// point of it is what you can NOT do: nobody can touch the ones in the middle.
+// Another container does all the work. The point is what you can NOT do: nobody
+// can touch the ones in the middle.
 
 #include "deque"
 #include "parts/utility/move_forward.h"
@@ -84,6 +83,7 @@ bool operator<=(const stack<T, Container> &a, const stack<T, Container> &b)
 template<typename T, typename Container>
 bool operator>=(const stack<T, Container> &a, const stack<T, Container> &b)
 { return !(a < b); }
+
 } // close namespace spectator
 
 #endif

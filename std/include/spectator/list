@@ -4,19 +4,15 @@
 
 // <list>: a chain of elements, in which each knows the ones next to it.
 //
-// Every element is in a "node" of its own, somewhere in memory. To insert or
-// remove one you only have to change its neighbours, so that is always quick.
-// But there is no way to jump straight to, say, the tenth element.
+// Each element is in a "node" of its own. Inserting and removing only changes the
+// neighbours, so that is always quick, but you cannot jump to the tenth element.
 //
-// There is one extra node without a value, called the anchor. It sits between
-// the last element and the first, which makes the chain into a circle:
+// An extra node without a value, the anchor, makes the chain into a circle. It is
+// where end() points. Thanks to it, every node has a node before and after it.
 //
 //          +-------------------------------------------+
 //          v                                           |
 //     [ anchor ] <--> [ A ] <--> [ B ] <--> [ C ] <----+
-//
-// It is where end() points. It also saves us a lot of ifs: because of it,
-// every node always has a node before it and a node after it.
 
 #include "initializer_list"
 #include "parts/algorithm/compare_ranges.h"
@@ -35,7 +31,7 @@
 
 namespace spectator {
 
-// The part that all nodes have. The anchor is only this.
+// The anchor is only this.
 struct ListNodeBase {
     ListNodeBase *previous;
     ListNodeBase *next;
@@ -43,7 +39,6 @@ struct ListNodeBase {
     ListNodeBase() : previous(this), next(this) { }
 
     // Puts the nodes from "first" up to and including "last" before this one.
-    // They must not be a part of any chain at the moment.
     void linkBefore(ListNodeBase *first, ListNodeBase *last) noexcept
     {
         first->previous = previous;
@@ -52,8 +47,7 @@ struct ListNodeBase {
         previous = last;
     }
 
-    // Takes the nodes from "first" up to and including "last" out of their
-    // chain, by making the ones around them skip over them.
+    // Takes those nodes out of their chain.
     static void unlink(ListNodeBase *first, ListNodeBase *last) noexcept
     {
         first->previous->next = last->next;
@@ -63,7 +57,7 @@ struct ListNodeBase {
 
 template<typename T>
 struct ListNode : public ListNodeBase {
-    union { T value; };   // See parts/memory/node_maker.h for why it is in a union.
+    union { T value; };   // See node_maker.h for the union.
 
     ListNode() { }
     ~ListNode() { }
@@ -81,11 +75,9 @@ public:
     ListIterator() : node_(nullptr) { }
     explicit ListIterator(ListNodeBase *node) : node_(node) { }
 
-    // You can turn an iterator into a const_iterator, but not the reverse.
+    // An iterator converts to a const_iterator.
     operator ListIterator<T, true>() const { return ListIterator<T, true>(node_); }
 
-    // If you use * on an iterator, it must point to an element. So then we
-    // know that this is a full node, and not the anchor.
     reference operator*() const { return static_cast<ListNode<T> *>(node_)->value; }
     pointer operator->() const { return spectator::addressof(**this); }
 
@@ -267,11 +259,11 @@ public:
 
     // ---- Adding ----
 
-    // Adds an element in front of this position, built from the arguments.
+    // Adds an element before this position.
     template<typename... Args>
     iterator emplace(const_iterator position, Args &&... args)
     {
-        Node *node = Maker::create(alloc_, spectator::forward<Args>(args)...);
+        Node *node = Maker::create(alloc_, spectator::forward<Args>(args)...).release();
         position.node()->linkBefore(node, node);
         ++size_;
         return iterator(node);
@@ -294,8 +286,8 @@ public:
     iterator insert(const_iterator position, T &&value)
     { return emplace(position, spectator::move(value)); }
 
-    // To add many, we first make a separate list. If something goes wrong
-    // halfway, then this list has not been changed yet.
+    // To add many, first make a separate list. If something throws halfway, then
+    // this list has not changed.
 
     iterator insert(const_iterator position, size_type count, const T &value)
     {
@@ -340,8 +332,7 @@ public:
     template<typename Predicate>
     void remove_if(Predicate test)
     {
-        // Do not destroy them right away, but collect them in another list.
-        // The test may be using a value that is in one of these elements.
+        // Collect them first, because the test may use a value that is in one of them.
         list removed(get_allocator());
         for (iterator it = begin(); it != end(); ) {
             iterator current = it;
@@ -368,25 +359,15 @@ public:
 
     void unique() { unique(EqualTo()); }
 
-    // ---- Moving nodes from one list to another ----
-    //
-    // Nothing is copied. The very same nodes become a part of this list, so
-    // iterators to them stay valid. The lists must have equal allocators.
+    // ---- Moving nodes from one list to another, without copying ----
 
-    // All elements of the other list.
     void splice(const_iterator position, list &other)
     { takeAllNodes(position, other); }
 
     // One element, which may also come from this list.
     void splice(const_iterator position, list &other, const_iterator it)
     {
-        ListNodeBase *node = it.node();
-        if (position == it || position.node() == node->next) return;   // Already there.
-
-        ListNodeBase::unlink(node, node);
-        --other.size_;
-        position.node()->linkBefore(node, node);
-        ++size_;
+        if (position != it) splice(position, other, it, spectator::next(it));
     }
 
     // A range of elements, which may also come from this list.
@@ -394,7 +375,7 @@ public:
     {
         if (first == last || position == last) return;
 
-        // If it is another list, count them, because both sizes will change.
+        // Within one list, the size stays the same.
         if (&other != this) {
             const size_type count = spectator::distance(first, last);
             other.size_ -= count;
@@ -417,8 +398,7 @@ public:
 
     // ---- Changing the order ----
 
-    // Joins two sorted lists into one. If two elements are equal, then the one
-    // that was in this list goes first.
+    // Joins two sorted lists. Of equal elements, the ones in this list go first.
     template<typename Compare>
     void merge(list &other, Compare isLess)
     {
@@ -429,7 +409,7 @@ public:
             if (isLess(other.front(), *it)) splice(it, other, other.begin());
             else ++it;
         }
-        splice(end(), other);   // Whatever is left over goes at the end.
+        splice(end(), other);
     }
 
     void merge(list &other) { merge(other, LessThan()); }
@@ -439,9 +419,7 @@ public:
 
     void merge(list &&other) { merge(other, LessThan()); }
 
-    // Merge sort: split it in two halves, sort each of them, and merge them.
-    // (The sort() in <algorithm> cannot be used on a list, because it has to
-    // be able to jump around.)
+    // Merge sort: sort each half, then merge the halves.
     template<typename Compare>
     void sort(Compare isLess)
     {
@@ -452,10 +430,9 @@ public:
         try {
             half.sort(isLess);
             sort(isLess);
-            // In this order, so that equal elements stay in their old order.
             half.merge(*this, isLess);
         } catch (...) {
-            // Do not lose any elements if comparing them went wrong.
+            // Comparing threw an exception. Do not lose any elements.
             splice(end(), half);
             throw;
         }
@@ -466,7 +443,7 @@ public:
 
     void reverse() noexcept
     {
-        // Go around the circle once, and swap the two pointers in each node.
+        // Go around the circle, and swap the two pointers in each node.
         ListNodeBase *node = &anchor_;
         do {
             spectator::swap(node->previous, node->next);
@@ -480,34 +457,18 @@ public:
 
         swapAllocators(alloc_, other.alloc_,
                        typename NodeAllocTraits::propagate_on_container_swap());
-        ListNodeBase temporary;
-        size_type temporarySize = size_;
-        moveChain(anchor_, temporary);
-        moveChain(other.anchor_, anchor_);
-        moveChain(temporary, other.anchor_);
-        size_ = other.size_;
-        other.size_ = temporarySize;
+        list temporary;
+        temporary.takeAllNodes(temporary.end(), *this);
+        takeAllNodes(end(), other);
+        other.takeAllNodes(other.end(), temporary);
     }
 
 private:
-    // An iterator can always change the pointers in a node, even if it is a
-    // const_iterator that cannot change the value. That is why we need to cast
-    // the const away here.
+    // Even a const_iterator has to be able to change the links around it.
     ListNodeBase *anchor() const noexcept
     { return const_cast<ListNodeBase *>(&anchor_); }
 
-    // Moves all nodes between one anchor and another, which must have none.
-    static void moveChain(ListNodeBase &from, ListNodeBase &to) noexcept
-    {
-        if (from.next == &from) return;   // There are no nodes.
-
-        ListNodeBase *first = from.next;
-        ListNodeBase *last = from.previous;
-        ListNodeBase::unlink(first, last);
-        to.linkBefore(first, last);
-    }
-
-    // Returns the position of the first node that was taken.
+    // Returns the position of the first node.
     iterator takeAllNodes(const_iterator position, list &other) noexcept
     {
         if (other.empty()) return iterator(position.node());
@@ -569,6 +530,7 @@ bool operator<=(const list<T, Alloc> &a, const list<T, Alloc> &b)
 template<typename T, typename Alloc>
 bool operator>=(const list<T, Alloc> &a, const list<T, Alloc> &b)
 { return !(a < b); }
+
 } // close namespace spectator
 
 #endif

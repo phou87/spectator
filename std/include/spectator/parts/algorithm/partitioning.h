@@ -7,8 +7,8 @@
 #include "modifying.h"
 #include "searching.h"
 
-// Splitting a range in two: the elements that pass a test go to the front, and
-// the ones that fail go to the back.
+// Splitting a range in two: first the elements that pass a test, and then the ones
+// that fail.
 
 namespace spectator {
 
@@ -27,8 +27,7 @@ Iterator partition(Iterator first, Iterator last, Predicate test)
     first = spectator::find_if_not(first, last, test);
     if (first == last) return last;
 
-    // "first" is always the first element that fails. Each time we find one
-    // that passes, swap it in there.
+    // "first" is always the first element that fails.
     Iterator it = first;
     for (++it; it != last; ++it) {
         if (test(*it)) {
@@ -39,13 +38,11 @@ Iterator partition(Iterator first, Iterator last, Predicate test)
     return first;
 }
 
-// The same, but both groups keep their original order.
-//
-// Split the range in two halves and partition each. That gives us:
+// The same, but both groups keep their original order. Partition each half:
 //
 //     pass... fail... | pass... fail...
 //
-// Now rotate the two blocks in the middle, and we are done.
+// Then swap the two blocks in the middle.
 template<typename Iterator, typename Predicate>
 Iterator stable_partition(Iterator first, Iterator last, Predicate test)
 {
@@ -79,10 +76,8 @@ pair<PassIterator, FailIterator> partition_copy(
 
 // Finds where the second group starts, in a range that is already partitioned.
 //
-// This is a binary search. Look at the element in the middle. If it passes,
-// then so does everything before it, so continue in the right half. If it
-// fails, continue in the left half. With a million elements, this takes only
-// about 20 steps.
+// This is a binary search: look at the element in the middle, and continue in the
+// half that must have the answer. A million elements take only 20 steps.
 template<typename Iterator, typename Predicate>
 Iterator partition_point(Iterator first, Iterator last, Predicate test)
 {

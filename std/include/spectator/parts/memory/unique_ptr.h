@@ -24,8 +24,7 @@ struct default_delete {
 
     void operator()(T *pointer) const
     {
-        // If all we have is "class T;", then delete would not know about its
-        // destructor, and silently skip it. This turns that into an error.
+        // With only "class T;", delete would silently skip the destructor.
         static_assert(sizeof(T) > 0, "cannot delete a type that has not been fully defined");
         delete pointer;
     }
@@ -60,10 +59,9 @@ struct UniquePtrPointer<T, Deleter, typename VoidType<
 
 // ---- unique_ptr: a pointer that owns what it points to ----
 //
-// When the unique_ptr goes away, it deletes the object, so you cannot forget
-// to. There is always exactly one owner. That is why you cannot copy a
-// unique_ptr, but only move it: the new one then becomes the owner, and the old
-// one is empty.
+// When the unique_ptr goes away, it deletes the object. There is always exactly
+// one owner. So you cannot copy a unique_ptr, but only move it, which leaves the
+// old one empty.
 template<typename T, typename Deleter = default_delete<T>>
 class unique_ptr {
 public:
@@ -152,9 +150,8 @@ public:
         return old;
     }
 
-    // Deletes the object, and takes ownership of another one. The order here
-    // matters: while the old object is being deleted, it could use this
-    // unique_ptr, and then it must not find itself in there.
+    // Deletes the object, and owns another one instead. Take the new one first, in
+    // case the old object uses this unique_ptr while it is being deleted.
     void reset(pointer p = pointer()) noexcept
     {
         pointer old = pointer_;
@@ -170,8 +167,6 @@ public:
     }
 
 private:
-    // Real standard libraries use a trick to make an empty deleter take up no
-    // space at all. We keep it simple.
     pointer pointer_;
     Deleter deleter_;
 };

@@ -15,8 +15,8 @@
 
 namespace spectator {
 
-// A sorted range is partitioned: first come all elements that are less than
-// the value, and then all the others. So partition_point can do the work.
+// First come the elements that are less than the value, and then all others. So
+// partition_point can do the work.
 template<typename Iterator, typename T, typename Compare>
 Iterator lower_bound(Iterator first, Iterator last, const T &value, Compare isLess)
 {
@@ -61,8 +61,8 @@ pair<Iterator, Iterator> equal_range(Iterator first, Iterator last, const T &val
 template<typename Iterator, typename T, typename Compare>
 bool binary_search(Iterator first, Iterator last, const T &value, Compare isLess)
 {
-    // This finds the first element that is not less than the value. If it is
-    // not greater either, then it must be equal.
+    // The first element that is not less. If it is not greater either, it is
+    // equal.
     first = spectator::lower_bound(first, last, value, isLess);
     return first != last && !isLess(value, *first);
 }

@@ -1,10 +1,8 @@
 #ifndef SPECTATOR_BASIC_TYPES
 #define SPECTATOR_BASIC_TYPES
 
-// The handful of type names that nearly every other file needs.
-//
-// None of these are built into the language as keywords, but the language has
-// expressions that produce them, so we can ask the compiler for the type.
+// The type names that nearly every other file needs. The compiler knows them as
+// the types of these expressions.
 
 namespace spectator {
 

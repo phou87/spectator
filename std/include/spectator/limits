@@ -84,17 +84,16 @@ struct IntegerLimits : public NoLimits<T> {
     static constexpr bool is_modulo = !is_signed && !is_same<T, bool>::value;
     static constexpr int radix = 2;
 
-    // The number of bits, not counting the one that holds the sign. (A bool
-    // takes up a whole byte, but it only uses one bit of it.)
+    // The number of bits, without the one for the sign. (A bool uses 1 bit of its
+    // byte.)
     static constexpr int digits =
         is_same<T, bool>::value ? 1 : static_cast<int>(sizeof(T) * 8) - (is_signed ? 1 : 0);
 
     // Each bit is worth log10(2) = 0.30103 decimal digits.
     static constexpr int digits10 = digits * 30103L / 100000;
 
-    // The biggest number has all of its bits set to 1. We cannot simply
-    // calculate 2^digits - 1, because 2^digits does not fit. So we take
-    // 2^(digits - 1) - 1, double that, and add 1.
+    // All bits are 1. That is 2^digits - 1, but 2^digits does not fit. So take
+    // 2^(digits - 1) - 1, double it, and add 1.
     static constexpr T max() noexcept
     { return static_cast<T>(((((1ULL << (digits - 1)) - 1) << 1) + 1)); }
 
@@ -141,8 +140,8 @@ struct LimitsSelector<T, typename enable_if<is_integral<T>::value>::type>
 template<typename T>
 struct numeric_limits : public LimitsSelector<T> { };
 
-// Careful: for floating point, min() is the smallest number ABOVE zero. For
-// the most negative number, use lowest().
+// Careful: for floating point, min() is the smallest number ABOVE zero. Use
+// lowest() for the most negative number.
 template<>
 struct numeric_limits<float> : public FloatLimits<
     float, FLT_MANT_DIG, FLT_DIG, 9, FLT_MIN_EXP, FLT_MIN_10_EXP, FLT_MAX_EXP, FLT_MAX_10_EXP> {
@@ -169,8 +168,8 @@ struct numeric_limits<double> : public FloatLimits<
     static constexpr double denorm_min() noexcept { return __DBL_DENORM_MIN__; }
 };
 
-// How precise a long double is differs a lot between computers. The number of
-// decimals that you need is 2 + the number of bits times log10(2).
+// A long double differs between computers. The number of decimals that you need is
+// 2 + the number of bits times log10(2).
 template<>
 struct numeric_limits<long double> : public FloatLimits<
     long double, LDBL_MANT_DIG, LDBL_DIG, 2 + LDBL_MANT_DIG * 30103L / 100000,
@@ -190,8 +189,8 @@ template<typename T> struct numeric_limits<T const> : public numeric_limits<T> {
 template<typename T> struct numeric_limits<T volatile> : public numeric_limits<T> { };
 template<typename T> struct numeric_limits<T const volatile> : public numeric_limits<T> { };
 
-// You can stop reading here. As in integral_constant.h, C++11 wants every
-// static constexpr member to be defined once more outside of its class.
+// You can stop reading here. These are the definitions that C++11 wants for static
+// constexpr members, as in integral_constant.h.
 
 template<typename T> constexpr bool NoLimits<T>::is_specialized;
 template<typename T> constexpr bool NoLimits<T>::is_signed;

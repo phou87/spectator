@@ -6,11 +6,7 @@
 #include "integral_constant.h"
 #include "logic.h"
 
-// "What is this type like?"
-//
-// Many of these depend on details of a class that code cannot look at from the
-// outside, such as whether it has a virtual function. Only the compiler knows,
-// so we ask it with one of its built-in __questions.
+// "What is this type like?" Only the compiler can answer many of these.
 
 namespace spectator {
 
@@ -59,8 +55,8 @@ struct is_abstract : public integral_constant<bool, __is_abstract(T)> { };
 template<typename T>
 struct has_virtual_destructor : public integral_constant<bool, __has_virtual_destructor(T)> { };
 
-// Can it be negative? We check whether -1 really is less than 0. In an
-// unsigned type, -1 wraps around to a huge positive number.
+// Can it be negative? In an unsigned type, -1 wraps around to a huge positive
+// number.
 template<typename T, bool = is_arithmetic<T>::value>
 struct IsSignedHelper : public integral_constant<bool, T(-1) < T(0)> { };
 
@@ -75,8 +71,7 @@ struct is_unsigned : public integral_constant<
     bool, is_arithmetic<T>::value && !is_signed<T>::value
 > { };
 
-// How strictly must it be lined up in memory? An alignment of 8 means that its
-// address must be a multiple of 8.
+// An alignment of 8 means that its address must be a multiple of 8.
 template<typename T>
 struct alignment_of : public integral_constant<size_t, alignof(T)> { };
 
