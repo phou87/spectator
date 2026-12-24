@@ -1,0 +1,17 @@
+// -*- C++ -*-
+#ifndef SPECTATOR_MEMORY
+#define SPECTATOR_MEMORY
+
+// <memory>: smart pointers, and the tools that containers use to get memory.
+//
+// Start with unique_ptr.h. That is the one you will use most.
+
+#include "parts/memory/unique_ptr.h"         // unique_ptr
+#include "parts/memory/shared_ptr.h"         // shared_ptr, weak_ptr, make_shared
+#include "parts/memory/addressof.h"          // addressof
+#include "parts/memory/allocator.h"          // allocator
+#include "parts/memory/allocator_traits.h"   // allocator_traits
+#include "parts/memory/pointer_traits.h"     // pointer_traits
+#include "parts/memory/uninitialized.h"      // uninitialized_copy, align, ...
+
+#endif

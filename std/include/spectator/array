@@ -1,0 +1,155 @@
+// -*- C++ -*-
+#ifndef SPECTATOR_ARRAY
+#define SPECTATOR_ARRAY
+
+// <array>: a normal array of a fixed size, that behaves like a container.
+
+#include "stdexcept"
+#include "tuple"
+#include "parts/algorithm/compare_ranges.h"
+#include "parts/algorithm/modifying.h"
+#include "parts/basic_types.h"
+#include "parts/iterator/reverse_iterator.h"
+#include "parts/utility/move_forward.h"
+#include "parts/utility/swap.h"
+
+namespace spectator {
+
+template<typename T, size_t Size>
+struct array {
+    typedef T value_type;
+    typedef size_t size_type;
+    typedef ptrdiff_t difference_type;
+    typedef T &reference;
+    typedef const T &const_reference;
+    typedef T *pointer;
+    typedef const T *const_pointer;
+    typedef T *iterator;
+    typedef const T *const_iterator;
+    typedef spectator::reverse_iterator<iterator> reverse_iterator;
+    typedef spectator::reverse_iterator<const_iterator> const_reverse_iterator;
+
+    // Public, and without constructors, so that you can write array<int, 3> a =
+    // {{1, 2, 3}};
+    //
+    // C++ does not have arrays of size 0, so then we make it 1.
+    T elements[Size == 0 ? 1 : Size];
+
+    // ---- Iterators ----
+
+    iterator begin() noexcept { return elements; }
+    iterator end() noexcept { return elements + Size; }
+    const_iterator begin() const noexcept { return elements; }
+    const_iterator end() const noexcept { return elements + Size; }
+    const_iterator cbegin() const noexcept { return begin(); }
+    const_iterator cend() const noexcept { return end(); }
+
+    reverse_iterator rbegin() noexcept { return reverse_iterator(end()); }
+    reverse_iterator rend() noexcept { return reverse_iterator(begin()); }
+    const_reverse_iterator rbegin() const noexcept { return const_reverse_iterator(end()); }
+    const_reverse_iterator rend() const noexcept { return const_reverse_iterator(begin()); }
+    const_reverse_iterator crbegin() const noexcept { return rbegin(); }
+    const_reverse_iterator crend() const noexcept { return rend(); }
+
+    // ---- Size ----
+
+    constexpr size_type size() const noexcept { return Size; }
+    constexpr size_type max_size() const noexcept { return Size; }
+    constexpr bool empty() const noexcept { return Size == 0; }
+
+    // ---- Looking at elements ----
+
+    reference operator[](size_type index) { return elements[index]; }
+    const_reference operator[](size_type index) const { return elements[index]; }
+
+    reference at(size_type index)
+    {
+        if (index >= Size) throwOutOfRange("array::at: there is no element with this index");
+        return elements[index];
+    }
+
+    const_reference at(size_type index) const
+    {
+        if (index >= Size) throwOutOfRange("array::at: there is no element with this index");
+        return elements[index];
+    }
+
+    reference front() { return elements[0]; }
+    const_reference front() const { return elements[0]; }
+    reference back() { return elements[Size - 1]; }
+    const_reference back() const { return elements[Size - 1]; }
+
+    T *data() noexcept { return elements; }
+    const T *data() const noexcept { return elements; }
+
+    // ---- Changing ----
+
+    void fill(const T &value)
+    { spectator::fill(begin(), end(), value); }
+
+    void swap(array &other)
+    { spectator::swap_ranges(begin(), end(), other.begin()); }
+};
+
+template<typename T, size_t Size>
+void swap(array<T, Size> &a, array<T, Size> &b)
+{ a.swap(b); }
+
+// ---- Comparing ----
+
+template<typename T, size_t Size>
+bool operator==(const array<T, Size> &a, const array<T, Size> &b)
+{ return spectator::equal(a.begin(), a.end(), b.begin()); }
+
+template<typename T, size_t Size>
+bool operator<(const array<T, Size> &a, const array<T, Size> &b)
+{ return spectator::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end()); }
+
+template<typename T, size_t Size>
+bool operator!=(const array<T, Size> &a, const array<T, Size> &b)
+{ return !(a == b); }
+
+template<typename T, size_t Size>
+bool operator>(const array<T, Size> &a, const array<T, Size> &b)
+{ return b < a; }
+
+template<typename T, size_t Size>
+bool operator<=(const array<T, Size> &a, const array<T, Size> &b)
+{ return !(b < a); }
+
+template<typename T, size_t Size>
+bool operator>=(const array<T, Size> &a, const array<T, Size> &b)
+{ return !(a < b); }
+
+// ---- You can also use an array as if it were a tuple ----
+
+template<typename T, size_t Size>
+struct tuple_size<array<T, Size>> : public integral_constant<size_t, Size> { };
+
+template<size_t I, typename T, size_t Size>
+struct tuple_element<I, array<T, Size>> {
+    static_assert(I < Size, "the array does not have that many elements");
+    typedef T type;
+};
+
+template<size_t I, typename T, size_t Size>
+T &get(array<T, Size> &a) noexcept
+{
+    static_assert(I < Size, "the array does not have that many elements");
+    return a.elements[I];
+}
+
+template<size_t I, typename T, size_t Size>
+const T &get(const array<T, Size> &a) noexcept
+{
+    static_assert(I < Size, "the array does not have that many elements");
+    return a.elements[I];
+}
+
+template<size_t I, typename T, size_t Size>
+T &&get(array<T, Size> &&a) noexcept
+{ return spectator::move(spectator::get<I>(a)); }
+
+} // close namespace spectator
+
+#endif

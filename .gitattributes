@@ -1,0 +1,3 @@
+# The public headers have no file extension (like the real ones), so tell
+# GitHub to colour them as C++.
+std/include/spectator/* linguist-language=C++

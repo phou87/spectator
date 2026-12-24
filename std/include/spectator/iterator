@@ -1,0 +1,15 @@
+// -*- C++ -*-
+#ifndef SPECTATOR_ITERATOR
+#define SPECTATOR_ITERATOR
+
+// <iterator>: the glue between containers and algorithms. Thanks to iterators,
+// sort() does not need to know what a vector is.
+
+#include "parts/iterator/iterator_traits.h"    // iterator_traits, the iterator tags
+#include "parts/iterator/moving_iterators.h"   // advance, distance, next, prev
+#include "parts/iterator/reverse_iterator.h"   // reverse_iterator
+#include "parts/iterator/move_iterator.h"      // move_iterator
+#include "parts/iterator/insert_iterators.h"   // back_inserter, front_inserter, inserter
+#include "parts/iterator/begin_end.h"          // begin, end
+
+#endif

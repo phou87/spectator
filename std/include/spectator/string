@@ -1,0 +1,11 @@
+// -*- C++ -*-
+#ifndef SPECTATOR_STRING
+#define SPECTATOR_STRING
+
+// <string>: text.
+
+#include "parts/string/char_traits.h"          // char_traits
+#include "parts/string/basic_string.h"         // string, wstring, u16string, u32string
+#include "parts/string/number_conversions.h"   // stoi, stod, to_string, ...
+
+#endif

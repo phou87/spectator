@@ -1,0 +1,433 @@
+// -*- C++ -*-
+#ifndef SPECTATOR_VECTOR
+#define SPECTATOR_VECTOR
+
+// <vector>: an array that grows when you add to it.
+//
+// The elements are next to each other in one block, usually with room to spare:
+//
+//     data_
+//     |
+//     v
+//     [ 7 ][ 3 ][ 9 ][ 4 ][   ][   ][   ][   ]
+//      <---- size_ = 4 --->
+//      <----------- capacity_ = 8 ---------->
+//
+// When it is full, the elements move to a block that is twice as big.
+
+#include "initializer_list"
+#include "parts/algorithm/compare_ranges.h"
+#include "parts/algorithm/modifying.h"
+#include "parts/basic_types.h"
+#include "parts/iterator/iterator_traits.h"
+#include "parts/iterator/moving_iterators.h"
+#include "parts/iterator/reverse_iterator.h"
+#include "parts/memory/addressof.h"
+#include "parts/memory/allocator.h"
+#include "parts/memory/allocator_traits.h"
+#include "parts/throw_errors.h"
+#include "parts/type_traits/logic.h"
+#include "parts/type_traits/type_relationships.h"
+#include "parts/utility/move_forward.h"
+#include "parts/utility/swap.h"
+
+namespace spectator {
+
+template<typename T, typename Alloc = allocator<T>>
+class vector {
+private:
+    typedef allocator_traits<Alloc> AllocTraits;
+
+    static_assert(is_same<typename AllocTraits::pointer, T *>::value,
+        "Spectator's containers only support allocators that use ordinary pointers");
+
+public:
+    typedef T value_type;
+    typedef Alloc allocator_type;
+    typedef typename AllocTraits::size_type size_type;
+    typedef typename AllocTraits::difference_type difference_type;
+    typedef T &reference;
+    typedef const T &const_reference;
+    typedef T *pointer;
+    typedef const T *const_pointer;
+
+    // A plain pointer already does everything that an iterator should.
+    typedef T *iterator;
+    typedef const T *const_iterator;
+    typedef spectator::reverse_iterator<iterator> reverse_iterator;
+    typedef spectator::reverse_iterator<const_iterator> const_reverse_iterator;
+
+    // ---- Creating ----
+    //
+    // Most start with ": vector(alloc)", which makes a complete, empty vector. If
+    // adding an element then throws, the destructor still cleans up.
+
+    vector() : alloc_(), data_(nullptr), size_(0), capacity_(0) { }
+
+    explicit vector(const Alloc &alloc)
+        : alloc_(alloc), data_(nullptr), size_(0), capacity_(0) { }
+
+    explicit vector(size_type count) : vector()
+    { resize(count); }
+
+    vector(size_type count, const T &value, const Alloc &alloc = Alloc()) : vector(alloc)
+    { insert(end(), count, value); }
+
+    template<typename InputIterator,
+             typename = typename enable_if<IsIterator<InputIterator>::value>::type>
+    vector(InputIterator first, InputIterator last, const Alloc &alloc = Alloc()) : vector(alloc)
+    { insert(end(), first, last); }
+
+    vector(initializer_list<T> values, const Alloc &alloc = Alloc()) : vector(alloc)
+    { insert(end(), values.begin(), values.end()); }
+
+    vector(const vector &other)
+        : vector(AllocTraits::select_on_container_copy_construction(other.alloc_))
+    { insert(end(), other.begin(), other.end()); }
+
+    vector(const vector &other, const Alloc &alloc) : vector(alloc)
+    { insert(end(), other.begin(), other.end()); }
+
+    // Takes over the block, and leaves the other vector empty.
+    vector(vector &&other) noexcept : vector(spectator::move(other.alloc_))
+    { swapMemory(other); }
+
+    vector(vector &&other, const Alloc &alloc) : vector(alloc)
+    {
+        if (alloc_ == other.alloc_) swapMemory(other);
+        else moveElementsFrom(other);
+    }
+
+    ~vector()
+    { releaseMemory(); }
+
+    // ---- Assigning ----
+
+    vector &operator=(const vector &other)
+    {
+        if (this == &other) return *this;
+
+        releaseMemory();   // While we still have the allocator that it came from.
+        copyAllocator(alloc_, other.alloc_,
+                      typename AllocTraits::propagate_on_container_copy_assignment());
+        insert(end(), other.begin(), other.end());
+        return *this;
+    }
+
+    vector &operator=(vector &&other)
+    noexcept(AllocTraits::propagate_on_container_move_assignment::value)
+    {
+        if (this == &other) return *this;
+
+        typedef typename AllocTraits::propagate_on_container_move_assignment Propagate;
+        if (Propagate::value || alloc_ == other.alloc_) {
+            releaseMemory();
+            moveAllocator(alloc_, other.alloc_, Propagate());
+            swapMemory(other);
+        } else {
+            // We cannot take over another allocator's block, so move one by one.
+            clear();
+            moveElementsFrom(other);
+        }
+        return *this;
+    }
+
+    vector &operator=(initializer_list<T> values)
+    {
+        assign(values);
+        return *this;
+    }
+
+    void assign(size_type count, const T &value)
+    {
+        T copy(value);   // The value may be one of our own elements.
+        clear();
+        insert(end(), count, copy);
+    }
+
+    template<typename InputIterator,
+             typename = typename enable_if<IsIterator<InputIterator>::value>::type>
+    void assign(InputIterator first, InputIterator last)
+    {
+        clear();
+        insert(end(), first, last);
+    }
+
+    void assign(initializer_list<T> values)
+    { assign(values.begin(), values.end()); }
+
+    allocator_type get_allocator() const noexcept { return alloc_; }
+
+    // ---- Iterators ----
+
+    iterator begin() noexcept { return data_; }
+    iterator end() noexcept { return data_ + size_; }
+    const_iterator begin() const noexcept { return data_; }
+    const_iterator end() const noexcept { return data_ + size_; }
+    const_iterator cbegin() const noexcept { return begin(); }
+    const_iterator cend() const noexcept { return end(); }
+
+    reverse_iterator rbegin() noexcept { return reverse_iterator(end()); }
+    reverse_iterator rend() noexcept { return reverse_iterator(begin()); }
+    const_reverse_iterator rbegin() const noexcept { return const_reverse_iterator(end()); }
+    const_reverse_iterator rend() const noexcept { return const_reverse_iterator(begin()); }
+    const_reverse_iterator crbegin() const noexcept { return rbegin(); }
+    const_reverse_iterator crend() const noexcept { return rend(); }
+
+    // ---- Size ----
+
+    size_type size() const noexcept { return size_; }
+    size_type capacity() const noexcept { return capacity_; }
+    size_type max_size() const noexcept { return AllocTraits::max_size(alloc_); }
+    bool empty() const noexcept { return size_ == 0; }
+
+    // Makes room for this many elements in total.
+    void reserve(size_type capacity)
+    {
+        if (capacity > max_size()) throwLengthError("vector: too many elements");
+        if (capacity > capacity_) changeCapacity(capacity);
+    }
+
+    void shrink_to_fit()
+    {
+        if (size_ < capacity_) changeCapacity(size_);
+    }
+
+    // New elements get a default value, such as 0.
+    void resize(size_type count)
+    {
+        while (size_ > count) pop_back();
+        makeRoomFor(count - size_);
+        while (size_ < count) emplace_back();
+    }
+
+    void resize(size_type count, const T &value)
+    {
+        while (size_ > count) pop_back();
+        insert(end(), count - size_, value);
+    }
+
+    // ---- Looking at elements ----
+
+    // Does not check the index, but at() does.
+    reference operator[](size_type index) { return data_[index]; }
+    const_reference operator[](size_type index) const { return data_[index]; }
+
+    reference at(size_type index)
+    {
+        if (index >= size_) throwOutOfRange("vector::at: there is no element with this index");
+        return data_[index];
+    }
+
+    const_reference at(size_type index) const
+    {
+        if (index >= size_) throwOutOfRange("vector::at: there is no element with this index");
+        return data_[index];
+    }
+
+    reference front() { return data_[0]; }
+    const_reference front() const { return data_[0]; }
+    reference back() { return data_[size_ - 1]; }
+    const_reference back() const { return data_[size_ - 1]; }
+
+    pointer data() noexcept { return data_; }
+    const_pointer data() const noexcept { return data_; }
+
+    // ---- Adding at the end ----
+
+    // Builds the new element out of these arguments.
+    template<typename... Args>
+    void emplace_back(Args &&... args)
+    {
+        // First create it, then make room: in v.push_back(v[0]), the argument is
+        // in the block that we may be about to throw away.
+        T element(spectator::forward<Args>(args)...);
+        makeRoomFor(1);
+        AllocTraits::construct(alloc_, data_ + size_, spectator::move(element));
+        ++size_;
+    }
+
+    void push_back(const T &value) { emplace_back(value); }
+    void push_back(T &&value) { emplace_back(spectator::move(value)); }
+
+    void pop_back()
+    {
+        --size_;
+        AllocTraits::destroy(alloc_, data_ + size_);
+    }
+
+    // ---- Adding in the middle ----
+    //
+    // Add at the end, and then rotate into place. To insert X and Y before B:
+    //
+    //     A B C  ->  A B C X Y  ->  A X Y B C
+    //
+    // These return the position of the first new element.
+
+    template<typename... Args>
+    iterator emplace(const_iterator position, Args &&... args)
+    {
+        const size_type index = position - begin();
+        emplace_back(spectator::forward<Args>(args)...);
+        rotateIntoPlace(index, size_ - 1);
+        return begin() + index;
+    }
+
+    iterator insert(const_iterator position, const T &value)
+    { return emplace(position, value); }
+
+    iterator insert(const_iterator position, T &&value)
+    { return emplace(position, spectator::move(value)); }
+
+    iterator insert(const_iterator position, size_type count, const T &value)
+    {
+        const size_type index = position - begin();
+        const size_type oldSize = size_;
+        T copy(value);   // The value may be one of our own elements.
+        makeRoomFor(count);
+        for (size_type i = 0; i < count; ++i)
+            emplace_back(copy);
+        rotateIntoPlace(index, oldSize);
+        return begin() + index;
+    }
+
+    template<typename InputIterator,
+             typename = typename enable_if<IsIterator<InputIterator>::value>::type>
+    iterator insert(const_iterator position, InputIterator first, InputIterator last)
+    {
+        const size_type index = position - begin();
+        const size_type oldSize = size_;
+        for (; first != last; ++first)
+            emplace_back(*first);
+        rotateIntoPlace(index, oldSize);
+        return begin() + index;
+    }
+
+    iterator insert(const_iterator position, initializer_list<T> values)
+    { return insert(position, values.begin(), values.end()); }
+
+    // ---- Removing ----
+
+    iterator erase(const_iterator position)
+    { return erase(position, position + 1); }
+
+    // Moves everything after the gap forward, and then drops the leftovers.
+    iterator erase(const_iterator first, const_iterator last)
+    {
+        iterator gapStart = begin() + (first - begin());
+        iterator gapEnd = begin() + (last - begin());
+        if (gapStart == gapEnd) return gapStart;
+
+        iterator newEnd = spectator::move(gapEnd, end(), gapStart);
+        while (end() != newEnd) pop_back();
+        return gapStart;
+    }
+
+    // Keeps the memory, to use again later.
+    void clear() noexcept
+    {
+        while (size_ > 0) pop_back();
+    }
+
+    void swap(vector &other)
+    {
+        swapAllocators(alloc_, other.alloc_,
+                       typename AllocTraits::propagate_on_container_swap());
+        swapMemory(other);
+    }
+
+private:
+    // Trades blocks. No element is touched.
+    void swapMemory(vector &other) noexcept
+    {
+        spectator::swap(data_, other.data_);
+        spectator::swap(size_, other.size_);
+        spectator::swap(capacity_, other.capacity_);
+    }
+
+    void moveElementsFrom(vector &other)
+    {
+        for (T &element : other)
+            emplace_back(spectator::move(element));
+        other.clear();
+    }
+
+    void releaseMemory() noexcept
+    {
+        clear();
+        if (data_ != nullptr) AllocTraits::deallocate(alloc_, data_, capacity_);
+        data_ = nullptr;
+        capacity_ = 0;
+    }
+
+    // Moves everything to a new block of this size.
+    void changeCapacity(size_type capacity)
+    {
+        // Fill a second vector, and trade places at the very end. If something
+        // throws before that, this one is unchanged.
+        vector other(alloc_);
+        if (capacity > 0) {
+            other.data_ = AllocTraits::allocate(other.alloc_, capacity);
+            other.capacity_ = capacity;
+        }
+        for (T &element : *this)
+            other.emplace_back(spectator::move_if_noexcept(element));
+        swapMemory(other);
+    }
+
+    // Makes sure that this many elements can be added. By at least doubling the
+    // capacity, we rarely have to move everything.
+    void makeRoomFor(size_type count)
+    {
+        if (count > max_size() - size_) throwLengthError("vector: too many elements");
+
+        const size_type needed = size_ + count;
+        const size_type doubled = 2 * capacity_;
+        if (needed > capacity_) changeCapacity(needed > doubled ? needed : doubled);
+    }
+
+    // Brings the new elements, from "firstNew" onwards, to "index".
+    void rotateIntoPlace(size_type index, size_type firstNew)
+    { spectator::rotate(begin() + index, begin() + firstNew, end()); }
+
+    Alloc alloc_;
+    T *data_;
+    size_type size_;
+    size_type capacity_;
+};
+
+template<typename T, typename Alloc>
+void swap(vector<T, Alloc> &a, vector<T, Alloc> &b)
+{ a.swap(b); }
+
+// ---- Comparing ----
+
+template<typename T, typename Alloc>
+bool operator==(const vector<T, Alloc> &a, const vector<T, Alloc> &b)
+{ return a.size() == b.size() && spectator::equal(a.begin(), a.end(), b.begin()); }
+
+template<typename T, typename Alloc>
+bool operator<(const vector<T, Alloc> &a, const vector<T, Alloc> &b)
+{ return spectator::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end()); }
+
+template<typename T, typename Alloc>
+bool operator!=(const vector<T, Alloc> &a, const vector<T, Alloc> &b)
+{ return !(a == b); }
+
+template<typename T, typename Alloc>
+bool operator>(const vector<T, Alloc> &a, const vector<T, Alloc> &b)
+{ return b < a; }
+
+template<typename T, typename Alloc>
+bool operator<=(const vector<T, Alloc> &a, const vector<T, Alloc> &b)
+{ return !(b < a); }
+
+template<typename T, typename Alloc>
+bool operator>=(const vector<T, Alloc> &a, const vector<T, Alloc> &b)
+{ return !(a < b); }
+
+} // close namespace spectator
+
+#include "parts/string/basic_string.h"   // After vector, because it has one inside.
+
+#endif

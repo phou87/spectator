@@ -1,0 +1,521 @@
+// -*- C++ -*-
+#ifndef SPECTATOR_DEQUE
+#define SPECTATOR_DEQUE
+
+// <deque>: like a vector, but you can also add at the front quickly.
+//
+// The elements are in small blocks of the same size. blocks_ says where each is:
+//
+//     blocks_:  [ | ][ | ][ | ]
+//                 |    |    |
+//                 |    |    +--> [ g ][ h ][   ][   ]
+//                 |    +-------> [ c ][ d ][ e ][ f ]
+//                 +------------> [   ][   ][ a ][ b ]
+//
+// Number the places from left to right. Element i is at place start_ + i (here,
+// start_ is 2). Divide that by the block size to get the block, and the remainder
+// is the place in it. Adding a block never moves the elements.
+
+#include "initializer_list"
+#include "stdexcept"
+#include "vector"
+#include "parts/algorithm/compare_ranges.h"
+#include "parts/algorithm/modifying.h"
+#include "parts/basic_types.h"
+#include "parts/iterator/iterator_traits.h"
+#include "parts/iterator/reverse_iterator.h"
+#include "parts/memory/addressof.h"
+#include "parts/memory/allocator.h"
+#include "parts/memory/allocator_traits.h"
+#include "parts/type_traits/logic.h"
+#include "parts/type_traits/type_relationships.h"
+#include "parts/utility/move_forward.h"
+#include "parts/utility/swap.h"
+
+namespace spectator {
+
+constexpr size_t DEQUE_BLOCK_SIZE = 16;   // In elements.
+
+// Points to an element, by its place number.
+template<typename T, bool IsConst>
+class DequeIterator {
+public:
+    typedef random_access_iterator_tag iterator_category;
+    typedef T value_type;
+    typedef ptrdiff_t difference_type;
+    typedef typename conditional<IsConst, const T *, T *>::type pointer;
+    typedef typename conditional<IsConst, const T &, T &>::type reference;
+
+    DequeIterator() : blocks_(nullptr), place_(0) { }
+    DequeIterator(T *const *blocks, size_t place) : blocks_(blocks), place_(place) { }
+
+    // An iterator converts to a const_iterator.
+    operator DequeIterator<T, true>() const { return DequeIterator<T, true>(blocks_, place_); }
+
+    reference operator*() const
+    { return blocks_[place_ / DEQUE_BLOCK_SIZE][place_ % DEQUE_BLOCK_SIZE]; }
+
+    pointer operator->() const { return spectator::addressof(**this); }
+    reference operator[](difference_type n) const { return *(*this + n); }
+
+    DequeIterator &operator++() { ++place_; return *this; }
+    DequeIterator &operator--() { --place_; return *this; }
+    DequeIterator operator++(int) { DequeIterator old = *this; ++place_; return old; }
+    DequeIterator operator--(int) { DequeIterator old = *this; --place_; return old; }
+
+    DequeIterator &operator+=(difference_type n) { place_ += n; return *this; }
+    DequeIterator &operator-=(difference_type n) { place_ -= n; return *this; }
+
+    friend DequeIterator operator+(DequeIterator it, difference_type n) { return it += n; }
+    friend DequeIterator operator+(difference_type n, DequeIterator it) { return it += n; }
+    friend DequeIterator operator-(DequeIterator it, difference_type n) { return it -= n; }
+
+    size_t place() const { return place_; }
+
+private:
+    T *const *blocks_;
+    size_t place_;
+};
+
+// These also work between an iterator and a const_iterator.
+
+template<typename T, bool A, bool B>
+ptrdiff_t operator-(const DequeIterator<T, A> &a, const DequeIterator<T, B> &b)
+{ return static_cast<ptrdiff_t>(a.place()) - static_cast<ptrdiff_t>(b.place()); }
+
+template<typename T, bool A, bool B>
+bool operator==(const DequeIterator<T, A> &a, const DequeIterator<T, B> &b)
+{ return a.place() == b.place(); }
+
+template<typename T, bool A, bool B>
+bool operator!=(const DequeIterator<T, A> &a, const DequeIterator<T, B> &b)
+{ return a.place() != b.place(); }
+
+template<typename T, bool A, bool B>
+bool operator<(const DequeIterator<T, A> &a, const DequeIterator<T, B> &b)
+{ return a.place() < b.place(); }
+
+template<typename T, bool A, bool B>
+bool operator>(const DequeIterator<T, A> &a, const DequeIterator<T, B> &b)
+{ return a.place() > b.place(); }
+
+template<typename T, bool A, bool B>
+bool operator<=(const DequeIterator<T, A> &a, const DequeIterator<T, B> &b)
+{ return a.place() <= b.place(); }
+
+template<typename T, bool A, bool B>
+bool operator>=(const DequeIterator<T, A> &a, const DequeIterator<T, B> &b)
+{ return a.place() >= b.place(); }
+
+template<typename T, typename Alloc = allocator<T>>
+class deque {
+private:
+    typedef allocator_traits<Alloc> AllocTraits;
+    typedef typename AllocTraits::template rebind_alloc<T *> BlockListAlloc;
+
+    static_assert(is_same<typename AllocTraits::pointer, T *>::value,
+        "Spectator's containers only support allocators that use ordinary pointers");
+
+public:
+    typedef T value_type;
+    typedef Alloc allocator_type;
+    typedef typename AllocTraits::size_type size_type;
+    typedef typename AllocTraits::difference_type difference_type;
+    typedef T &reference;
+    typedef const T &const_reference;
+    typedef T *pointer;
+    typedef const T *const_pointer;
+    typedef DequeIterator<T, false> iterator;
+    typedef DequeIterator<T, true> const_iterator;
+    typedef spectator::reverse_iterator<iterator> reverse_iterator;
+    typedef spectator::reverse_iterator<const_iterator> const_reverse_iterator;
+
+    // ---- Creating (see <vector> for why they start with ": deque(alloc)") ----
+
+    deque() : deque(Alloc()) { }
+
+    explicit deque(const Alloc &alloc)
+        : alloc_(alloc), blocks_(BlockListAlloc(alloc)), start_(0), size_(0) { }
+
+    explicit deque(size_type count) : deque()
+    { resize(count); }
+
+    deque(size_type count, const T &value, const Alloc &alloc = Alloc()) : deque(alloc)
+    { insert(end(), count, value); }
+
+    template<typename InputIterator,
+             typename = typename enable_if<IsIterator<InputIterator>::value>::type>
+    deque(InputIterator first, InputIterator last, const Alloc &alloc = Alloc()) : deque(alloc)
+    { insert(end(), first, last); }
+
+    deque(initializer_list<T> values, const Alloc &alloc = Alloc()) : deque(alloc)
+    { insert(end(), values.begin(), values.end()); }
+
+    deque(const deque &other)
+        : deque(AllocTraits::select_on_container_copy_construction(other.alloc_))
+    { insert(end(), other.begin(), other.end()); }
+
+    deque(const deque &other, const Alloc &alloc) : deque(alloc)
+    { insert(end(), other.begin(), other.end()); }
+
+    deque(deque &&other) noexcept : deque(spectator::move(other.alloc_))
+    { swapMemory(other); }
+
+    deque(deque &&other, const Alloc &alloc) : deque(alloc)
+    {
+        if (alloc_ == other.alloc_) swapMemory(other);
+        else moveElementsFrom(other);
+    }
+
+    ~deque() { releaseMemory(); }
+
+    // ---- Assigning ----
+
+    deque &operator=(const deque &other)
+    {
+        if (this == &other) return *this;
+
+        releaseMemory();
+        blocks_ = BlockList(BlockListAlloc(other.alloc_));
+        copyAllocator(alloc_, other.alloc_,
+                      typename AllocTraits::propagate_on_container_copy_assignment());
+        insert(end(), other.begin(), other.end());
+        return *this;
+    }
+
+    deque &operator=(deque &&other)
+    noexcept(AllocTraits::propagate_on_container_move_assignment::value)
+    {
+        if (this == &other) return *this;
+
+        typedef typename AllocTraits::propagate_on_container_move_assignment Propagate;
+        if (Propagate::value || alloc_ == other.alloc_) {
+            releaseMemory();
+            moveAllocator(alloc_, other.alloc_, Propagate());
+            blocks_ = spectator::move(other.blocks_);
+            spectator::swap(start_, other.start_);
+            spectator::swap(size_, other.size_);
+        } else {
+            clear();
+            moveElementsFrom(other);
+        }
+        return *this;
+    }
+
+    deque &operator=(initializer_list<T> values)
+    {
+        assign(values);
+        return *this;
+    }
+
+    void assign(size_type count, const T &value)
+    {
+        T copy(value);   // The value may be one of our own elements.
+        clear();
+        insert(end(), count, copy);
+    }
+
+    template<typename InputIterator,
+             typename = typename enable_if<IsIterator<InputIterator>::value>::type>
+    void assign(InputIterator first, InputIterator last)
+    {
+        clear();
+        insert(end(), first, last);
+    }
+
+    void assign(initializer_list<T> values)
+    { assign(values.begin(), values.end()); }
+
+    allocator_type get_allocator() const noexcept { return alloc_; }
+
+    // ---- Iterators ----
+
+    iterator begin() noexcept { return iterator(blocks_.data(), start_); }
+    iterator end() noexcept { return iterator(blocks_.data(), start_ + size_); }
+    const_iterator begin() const noexcept { return const_iterator(blocks_.data(), start_); }
+    const_iterator end() const noexcept { return const_iterator(blocks_.data(), start_ + size_); }
+    const_iterator cbegin() const noexcept { return begin(); }
+    const_iterator cend() const noexcept { return end(); }
+
+    reverse_iterator rbegin() noexcept { return reverse_iterator(end()); }
+    reverse_iterator rend() noexcept { return reverse_iterator(begin()); }
+    const_reverse_iterator rbegin() const noexcept { return const_reverse_iterator(end()); }
+    const_reverse_iterator rend() const noexcept { return const_reverse_iterator(begin()); }
+    const_reverse_iterator crbegin() const noexcept { return rbegin(); }
+    const_reverse_iterator crend() const noexcept { return rend(); }
+
+    // ---- Size ----
+
+    size_type size() const noexcept { return size_; }
+    size_type max_size() const noexcept { return AllocTraits::max_size(alloc_); }
+    bool empty() const noexcept { return size_ == 0; }
+
+    void resize(size_type count)
+    {
+        if (count > max_size()) throwLengthError("deque: too many elements");
+        while (size_ > count) pop_back();
+        while (size_ < count) emplace_back();
+    }
+
+    void resize(size_type count, const T &value)
+    {
+        if (count > max_size()) throwLengthError("deque: too many elements");
+        while (size_ > count) pop_back();
+        if (size_ < count) insert(end(), count - size_, value);
+    }
+
+    // Moves everything to a new deque, which has no unused blocks at the front.
+    void shrink_to_fit()
+    {
+        deque other(alloc_);
+        other.moveElementsFrom(*this);
+        swapMemory(other);
+    }
+
+    // ---- Looking at elements ----
+
+    reference operator[](size_type index) { return begin()[index]; }
+    const_reference operator[](size_type index) const { return begin()[index]; }
+
+    reference at(size_type index)
+    {
+        if (index >= size_) throwOutOfRange("deque::at: there is no element with this index");
+        return (*this)[index];
+    }
+
+    const_reference at(size_type index) const
+    {
+        if (index >= size_) throwOutOfRange("deque::at: there is no element with this index");
+        return (*this)[index];
+    }
+
+    reference front() { return (*this)[0]; }
+    const_reference front() const { return (*this)[0]; }
+    reference back() { return (*this)[size_ - 1]; }
+    const_reference back() const { return (*this)[size_ - 1]; }
+
+    // ---- Adding and removing at the ends ----
+
+    template<typename... Args>
+    void emplace_back(Args &&... args)
+    {
+        if (start_ + size_ == blocks_.size() * DEQUE_BLOCK_SIZE) makeRoomAtBack();
+        AllocTraits::construct(alloc_, addressOfPlace(start_ + size_),
+                               spectator::forward<Args>(args)...);
+        ++size_;
+    }
+
+    template<typename... Args>
+    void emplace_front(Args &&... args)
+    {
+        if (start_ == 0) makeRoomAtFront();
+        AllocTraits::construct(alloc_, addressOfPlace(start_ - 1),
+                               spectator::forward<Args>(args)...);
+        --start_;
+        ++size_;
+    }
+
+    void push_back(const T &value) { emplace_back(value); }
+    void push_back(T &&value) { emplace_back(spectator::move(value)); }
+    void push_front(const T &value) { emplace_front(value); }
+    void push_front(T &&value) { emplace_front(spectator::move(value)); }
+
+    void pop_back()
+    {
+        AllocTraits::destroy(alloc_, spectator::addressof(back()));
+        --size_;
+    }
+
+    void pop_front()
+    {
+        AllocTraits::destroy(alloc_, spectator::addressof(front()));
+        ++start_;
+        --size_;
+    }
+
+    // ---- Adding in the middle ----
+    //
+    // As in vector: add at an end, and rotate into place. For a single element we
+    // pick the closest end.
+
+    template<typename... Args>
+    iterator emplace(const_iterator position, Args &&... args)
+    {
+        const size_type index = position - begin();
+        if (index < size_ / 2) {
+            emplace_front(spectator::forward<Args>(args)...);
+            spectator::rotate(begin(), begin() + 1, begin() + index + 1);
+        } else {
+            emplace_back(spectator::forward<Args>(args)...);
+            spectator::rotate(begin() + index, end() - 1, end());
+        }
+        return begin() + index;
+    }
+
+    iterator insert(const_iterator position, const T &value)
+    { return emplace(position, value); }
+
+    iterator insert(const_iterator position, T &&value)
+    { return emplace(position, spectator::move(value)); }
+
+    iterator insert(const_iterator position, size_type count, const T &value)
+    {
+        const size_type index = position - begin();
+        const size_type oldSize = size_;
+        for (; count > 0; --count)
+            emplace_back(value);
+        spectator::rotate(begin() + index, begin() + oldSize, end());
+        return begin() + index;
+    }
+
+    template<typename InputIterator,
+             typename = typename enable_if<IsIterator<InputIterator>::value>::type>
+    iterator insert(const_iterator position, InputIterator first, InputIterator last)
+    {
+        const size_type index = position - begin();
+        const size_type oldSize = size_;
+        for (; first != last; ++first)
+            emplace_back(*first);
+        spectator::rotate(begin() + index, begin() + oldSize, end());
+        return begin() + index;
+    }
+
+    iterator insert(const_iterator position, initializer_list<T> values)
+    { return insert(position, values.begin(), values.end()); }
+
+    // ---- Removing ----
+
+    iterator erase(const_iterator position)
+    { return erase(position, position + 1); }
+
+    // Closes the gap from the side where the fewest elements have to move.
+    iterator erase(const_iterator first, const_iterator last)
+    {
+        const size_type index = first - begin();
+        const size_type count = last - first;
+        const size_type after = size_ - index - count;
+        if (count == 0) return begin() + index;
+
+        if (index < after) {
+            spectator::move_backward(begin(), begin() + index, begin() + index + count);
+            for (size_type i = 0; i < count; ++i) pop_front();
+        } else {
+            spectator::move(begin() + index + count, end(), begin() + index);
+            for (size_type i = 0; i < count; ++i) pop_back();
+        }
+        return begin() + index;
+    }
+
+    void clear() noexcept
+    {
+        while (size_ > 0) pop_back();
+    }
+
+    void swap(deque &other)
+    {
+        swapAllocators(alloc_, other.alloc_,
+                       typename AllocTraits::propagate_on_container_swap());
+        swapMemory(other);
+    }
+
+private:
+    typedef vector<T *, BlockListAlloc> BlockList;
+
+    void swapMemory(deque &other)
+    {
+        blocks_.swap(other.blocks_);
+        spectator::swap(start_, other.start_);
+        spectator::swap(size_, other.size_);
+    }
+
+    void moveElementsFrom(deque &other)
+    {
+        for (T &element : other)
+            emplace_back(spectator::move(element));
+        other.clear();
+    }
+
+    // A block is null until we first need it.
+    T *addressOfPlace(size_type place)
+    {
+        T *&block = blocks_[place / DEQUE_BLOCK_SIZE];
+        if (block == nullptr) block = AllocTraits::allocate(alloc_, DEQUE_BLOCK_SIZE);
+        return block + place % DEQUE_BLOCK_SIZE;
+    }
+
+    void releaseMemory() noexcept
+    {
+        clear();
+        for (T *block : blocks_)
+            if (block != nullptr) AllocTraits::deallocate(alloc_, block, DEQUE_BLOCK_SIZE);
+        blocks_.clear();
+        start_ = 0;
+    }
+
+    // If you add at the back and remove at the front, the elements slowly move to
+    // the right. So when we run out of blocks at one end, first see if there are
+    // plenty of unused ones at the other end.
+
+    void makeRoomAtBack()
+    {
+        const size_type unused = start_ / DEQUE_BLOCK_SIZE;
+        if (unused > blocks_.size() / 2) {
+            spectator::rotate(blocks_.begin(), blocks_.begin() + unused, blocks_.end());
+            start_ -= unused * DEQUE_BLOCK_SIZE;
+        } else {
+            blocks_.resize(2 * blocks_.size() + 1, nullptr);
+        }
+    }
+
+    void makeRoomAtFront()
+    {
+        const size_type used = (start_ + size_ + DEQUE_BLOCK_SIZE - 1) / DEQUE_BLOCK_SIZE;
+        size_type added = blocks_.size() - used;
+        if (added > blocks_.size() / 2) {
+            spectator::rotate(blocks_.begin(), blocks_.begin() + used, blocks_.end());
+        } else {
+            added = blocks_.size() + 1;
+            blocks_.insert(blocks_.begin(), added, nullptr);
+        }
+        start_ += added * DEQUE_BLOCK_SIZE;
+    }
+
+    Alloc alloc_;
+    BlockList blocks_;
+    size_type start_;
+    size_type size_;
+};
+
+template<typename T, typename Alloc>
+void swap(deque<T, Alloc> &a, deque<T, Alloc> &b)
+{ a.swap(b); }
+
+// ---- Comparing ----
+
+template<typename T, typename Alloc>
+bool operator==(const deque<T, Alloc> &a, const deque<T, Alloc> &b)
+{ return a.size() == b.size() && spectator::equal(a.begin(), a.end(), b.begin()); }
+
+template<typename T, typename Alloc>
+bool operator<(const deque<T, Alloc> &a, const deque<T, Alloc> &b)
+{ return spectator::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end()); }
+
+template<typename T, typename Alloc>
+bool operator!=(const deque<T, Alloc> &a, const deque<T, Alloc> &b)
+{ return !(a == b); }
+
+template<typename T, typename Alloc>
+bool operator>(const deque<T, Alloc> &a, const deque<T, Alloc> &b)
+{ return b < a; }
+
+template<typename T, typename Alloc>
+bool operator<=(const deque<T, Alloc> &a, const deque<T, Alloc> &b)
+{ return !(b < a); }
+
+template<typename T, typename Alloc>
+bool operator>=(const deque<T, Alloc> &a, const deque<T, Alloc> &b)
+{ return !(a < b); }
+
+} // close namespace spectator
+
+#endif

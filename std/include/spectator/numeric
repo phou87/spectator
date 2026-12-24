@@ -1,0 +1,107 @@
+// -*- C++ -*-
+#ifndef SPECTATOR_NUMERIC
+#define SPECTATOR_NUMERIC
+
+// <numeric>: simple calculations on a range of numbers.
+
+#include "parts/iterator/iterator_traits.h"
+#include "parts/utility/move_forward.h"
+
+namespace spectator {
+
+// Fills the range with start, start + 1, start + 2, ...
+template<typename Iterator, typename T>
+void iota(Iterator first, Iterator last, T value)
+{
+    for (; first != last; ++first, ++value)
+        *first = value;
+}
+
+// Combines all of the elements into one value. Normally that is the sum.
+//
+// The result has the type of "start". So for doubles, start with 0.0 and not with
+// 0.
+template<typename Iterator, typename T, typename Function>
+T accumulate(Iterator first, Iterator last, T start, Function combine)
+{
+    for (; first != last; ++first)
+        start = combine(start, *first);
+    return start;
+}
+
+template<typename Iterator, typename T>
+T accumulate(Iterator first, Iterator last, T start)
+{
+    for (; first != last; ++first)
+        start = start + *first;
+    return start;
+}
+
+// Multiplies the elements pair by pair, and adds up the results.
+template<typename Iterator1, typename Iterator2, typename T>
+T inner_product(Iterator1 first1, Iterator1 last1, Iterator2 first2, T start)
+{
+    for (; first1 != last1; ++first1, ++first2)
+        start = start + *first1 * *first2;
+    return start;
+}
+
+template<typename Iterator1, typename Iterator2, typename T, typename Add, typename Multiply>
+T inner_product(Iterator1 first1, Iterator1 last1, Iterator2 first2, T start,
+                Add add, Multiply multiply)
+{
+    for (; first1 != last1; ++first1, ++first2)
+        start = add(start, multiply(*first1, *first2));
+    return start;
+}
+
+// The running total: 1 2 3 4 gives 1 3 6 10.
+template<typename Iterator, typename OutIterator, typename Function>
+OutIterator partial_sum(Iterator first, Iterator last, OutIterator out, Function add)
+{
+    if (first == last) return out;
+
+    typename iterator_traits<Iterator>::value_type total = *first;
+    *out = total;
+    for (++first, ++out; first != last; ++first, ++out) {
+        total = add(total, *first);
+        *out = total;
+    }
+    return out;
+}
+
+template<typename Iterator, typename OutIterator>
+OutIterator partial_sum(Iterator first, Iterator last, OutIterator out)
+{
+    typedef typename iterator_traits<Iterator>::value_type Value;
+    return spectator::partial_sum(first, last, out,
+        [](const Value &a, const Value &b) { return a + b; });
+}
+
+// The difference with the element before it: 1 3 6 10 gives 1 2 3 4.
+template<typename Iterator, typename OutIterator, typename Function>
+OutIterator adjacent_difference(Iterator first, Iterator last, OutIterator out, Function subtract)
+{
+    if (first == last) return out;
+
+    typename iterator_traits<Iterator>::value_type previous = *first;
+    *out = previous;
+    for (++first, ++out; first != last; ++first, ++out) {
+        typename iterator_traits<Iterator>::value_type current = *first;
+        *out = subtract(current, previous);
+        previous = spectator::move(current);
+    }
+    return out;
+}
+
+template<typename Iterator, typename OutIterator>
+OutIterator adjacent_difference(Iterator first, Iterator last, OutIterator out)
+{
+    typedef typename iterator_traits<Iterator>::value_type Value;
+    return spectator::adjacent_difference(first, last, out,
+        [](const Value &a, const Value &b) { return a - b; });
+}
+
+} // close namespace spectator
+
+#endif

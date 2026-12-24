@@ -1,0 +1,14 @@
+// -*- C++ -*-
+#ifndef SPECTATOR_FUNCTIONAL
+#define SPECTATOR_FUNCTIONAL
+
+// <functional>: storing functions, combining them, and passing them around.
+
+#include "parts/functional/comparisons.h"         // less, greater, equal_to, ...
+#include "parts/functional/operators.h"           // plus, logical_and, not1, ...
+#include "parts/functional/function.h"            // function
+#include "parts/functional/reference_wrapper.h"   // ref, cref
+#include "parts/functional/bind.h"                // bind, mem_fn, placeholders
+#include "parts/functional/hash.h"                // hash
+
+#endif

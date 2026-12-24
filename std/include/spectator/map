@@ -1,0 +1,288 @@
+// -*- C++ -*-
+#ifndef SPECTATOR_MAP
+#define SPECTATOR_MAP
+
+// <map>: a collection of keys that each have a value, always sorted by key.
+//
+//     map<string, int> ages;
+//     ages["Ada"] = 36;
+//
+// Each element is a pair: "first" is the key, and "second" is the value. Most of it
+// is in parts/containers/sorted_tree.h.
+
+#include "initializer_list"
+#include "stdexcept"
+#include "tuple"
+#include "parts/containers/sorted_tree.h"
+#include "parts/functional/comparisons.h"
+#include "parts/iterator/iterator_traits.h"
+#include "parts/memory/allocator.h"
+#include "parts/type_traits/logic.h"
+#include "parts/type_traits/supported_operations.h"
+#include "parts/utility/move_forward.h"
+#include "parts/utility/pair.h"
+
+namespace spectator {
+
+// Every key is there at most once.
+template<typename Key, typename T, typename Compare = less<Key>,
+         typename Alloc = allocator<pair<const Key, T>>>
+class map : public SortedTree<
+    pair<const Key, T>, KeyIsFirstOfPair<Key, T>, Compare, Alloc, false> {
+private:
+    typedef SortedTree<
+        pair<const Key, T>, KeyIsFirstOfPair<Key, T>, Compare, Alloc, false> Tree;
+
+public:
+    typedef T mapped_type;
+    typedef pair<const Key, T> value_type;
+    typedef typename Tree::key_type key_type;
+    typedef typename Tree::size_type size_type;
+    typedef typename Tree::iterator iterator;
+    typedef typename Tree::const_iterator const_iterator;
+
+    map() : map(Compare()) { }
+    explicit map(const Compare &isLess, const Alloc &alloc = Alloc()) : Tree(isLess, alloc) { }
+    explicit map(const Alloc &alloc) : map(Compare(), alloc) { }
+
+    template<typename InputIterator,
+             typename = typename enable_if<IsIterator<InputIterator>::value>::type>
+    map(InputIterator first, InputIterator last,
+        const Compare &isLess = Compare(), const Alloc &alloc = Alloc())
+        : map(isLess, alloc)
+    { insert(first, last); }
+
+    map(initializer_list<value_type> values,
+        const Compare &isLess = Compare(), const Alloc &alloc = Alloc())
+        : map(isLess, alloc)
+    { insert(values); }
+
+    map(const map &) = default;
+    map(map &&) = default;
+    map(const map &other, const Alloc &alloc) : Tree(other, alloc) { }
+    map(map &&other, const Alloc &alloc) : Tree(spectator::move(other), alloc) { }
+
+    map &operator=(const map &) = default;
+    map &operator=(map &&) = default;
+
+    map &operator=(initializer_list<value_type> values)
+    {
+        this->clear();
+        insert(values);
+        return *this;
+    }
+
+    // Compares elements by their keys.
+    class value_compare {
+    public:
+        typedef value_type first_argument_type;
+        typedef value_type second_argument_type;
+        typedef bool result_type;
+
+        bool operator()(const value_type &a, const value_type &b) const
+        { return comp(a.first, b.first); }
+
+    protected:
+        friend class map;
+        value_compare(Compare isLess) : comp(isLess) { }
+        Compare comp;   // This name is in the standard.
+    };
+
+    value_compare value_comp() const { return value_compare(this->key_comp()); }
+
+    // ---- Looking up a value by its key ----
+
+    // Adds the key if it is not there yet, with a default value such as 0.
+    T &operator[](const Key &key)
+    {
+        iterator position = this->find(key);
+        if (position == this->end())
+            position = emplace(piecewise_construct, tuple<const Key &>(key), tuple<>()).first;
+        return position->second;
+    }
+
+    T &operator[](Key &&key)
+    {
+        iterator position = this->find(key);
+        if (position == this->end())
+            position = emplace(piecewise_construct,
+                               tuple<Key &&>(spectator::move(key)), tuple<>()).first;
+        return position->second;
+    }
+
+    // Throws an exception if the key is not there.
+    T &at(const Key &key)
+    {
+        iterator position = this->find(key);
+        if (position == this->end()) throwOutOfRange("map::at: this key is not in the map");
+        return position->second;
+    }
+
+    const T &at(const Key &key) const
+    {
+        const_iterator position = this->find(key);
+        if (position == this->end()) throwOutOfRange("map::at: this key is not in the map");
+        return position->second;
+    }
+
+    // ---- Adding ----
+
+    // Returns the position, and whether it was added.
+    pair<iterator, bool> insert(const value_type &value) { return emplace(value); }
+    pair<iterator, bool> insert(value_type &&value) { return emplace(spectator::move(value)); }
+
+    // Anything else that a pair can be made from.
+    template<typename Pair,
+             typename = typename enable_if<is_constructible<value_type, Pair &&>::value>::type>
+    pair<iterator, bool> insert(Pair &&value)
+    { return emplace(spectator::forward<Pair>(value)); }
+
+    // The hint could make this faster, but we ignore it.
+    iterator insert(const_iterator, const value_type &value)
+    { return insert(value).first; }
+
+    iterator insert(const_iterator, value_type &&value)
+    { return insert(spectator::move(value)).first; }
+
+    template<typename Pair,
+             typename = typename enable_if<is_constructible<value_type, Pair &&>::value>::type>
+    iterator insert(const_iterator hint, Pair &&value)
+    { return emplace_hint(hint, spectator::forward<Pair>(value)); }
+
+    template<typename InputIterator,
+             typename = typename enable_if<IsIterator<InputIterator>::value>::type>
+    void insert(InputIterator first, InputIterator last)
+    {
+        for (; first != last; ++first)
+            emplace(*first);
+    }
+
+    void insert(initializer_list<value_type> values)
+    { insert(values.begin(), values.end()); }
+
+    template<typename... Args>
+    pair<iterator, bool> emplace(Args &&... args)
+    { return this->emplaceUnique(spectator::forward<Args>(args)...); }
+
+    template<typename... Args>
+    iterator emplace_hint(const_iterator, Args &&... args)
+    { return emplace(spectator::forward<Args>(args)...).first; }
+};
+
+template<typename Key, typename T, typename Compare, typename Alloc>
+void swap(map<Key, T, Compare, Alloc> &a, map<Key, T, Compare, Alloc> &b)
+{ a.swap(b); }
+
+// The same key can be there more than once. So it has no [], but use equal_range().
+template<typename Key, typename T, typename Compare = less<Key>,
+         typename Alloc = allocator<pair<const Key, T>>>
+class multimap : public SortedTree<
+    pair<const Key, T>, KeyIsFirstOfPair<Key, T>, Compare, Alloc, false> {
+private:
+    typedef SortedTree<
+        pair<const Key, T>, KeyIsFirstOfPair<Key, T>, Compare, Alloc, false> Tree;
+
+public:
+    typedef T mapped_type;
+    typedef pair<const Key, T> value_type;
+    typedef typename Tree::key_type key_type;
+    typedef typename Tree::iterator iterator;
+    typedef typename Tree::const_iterator const_iterator;
+
+    multimap() : multimap(Compare()) { }
+    explicit multimap(const Compare &isLess, const Alloc &alloc = Alloc()) : Tree(isLess, alloc) { }
+    explicit multimap(const Alloc &alloc) : multimap(Compare(), alloc) { }
+
+    template<typename InputIterator,
+             typename = typename enable_if<IsIterator<InputIterator>::value>::type>
+    multimap(InputIterator first, InputIterator last,
+             const Compare &isLess = Compare(), const Alloc &alloc = Alloc())
+        : multimap(isLess, alloc)
+    { insert(first, last); }
+
+    multimap(initializer_list<value_type> values,
+             const Compare &isLess = Compare(), const Alloc &alloc = Alloc())
+        : multimap(isLess, alloc)
+    { insert(values); }
+
+    multimap(const multimap &) = default;
+    multimap(multimap &&) = default;
+    multimap(const multimap &other, const Alloc &alloc) : Tree(other, alloc) { }
+    multimap(multimap &&other, const Alloc &alloc) : Tree(spectator::move(other), alloc) { }
+
+    multimap &operator=(const multimap &) = default;
+    multimap &operator=(multimap &&) = default;
+
+    multimap &operator=(initializer_list<value_type> values)
+    {
+        this->clear();
+        insert(values);
+        return *this;
+    }
+
+    // Compares elements by their keys.
+    class value_compare {
+    public:
+        typedef value_type first_argument_type;
+        typedef value_type second_argument_type;
+        typedef bool result_type;
+
+        bool operator()(const value_type &a, const value_type &b) const
+        { return comp(a.first, b.first); }
+
+    protected:
+        friend class multimap;
+        value_compare(Compare isLess) : comp(isLess) { }
+        Compare comp;   // This name is in the standard.
+    };
+
+    value_compare value_comp() const { return value_compare(this->key_comp()); }
+
+    iterator insert(const value_type &value) { return emplace(value); }
+    iterator insert(value_type &&value) { return emplace(spectator::move(value)); }
+
+    // Anything else that a pair can be made from.
+    template<typename Pair,
+             typename = typename enable_if<is_constructible<value_type, Pair &&>::value>::type>
+    iterator insert(Pair &&value)
+    { return emplace(spectator::forward<Pair>(value)); }
+
+    // Among equal elements, the new one goes as close to the hint as possible.
+    iterator insert(const_iterator hint, const value_type &value)
+    { return emplace_hint(hint, value); }
+
+    iterator insert(const_iterator hint, value_type &&value)
+    { return emplace_hint(hint, spectator::move(value)); }
+
+    template<typename Pair,
+             typename = typename enable_if<is_constructible<value_type, Pair &&>::value>::type>
+    iterator insert(const_iterator hint, Pair &&value)
+    { return emplace_hint(hint, spectator::forward<Pair>(value)); }
+
+    template<typename InputIterator,
+             typename = typename enable_if<IsIterator<InputIterator>::value>::type>
+    void insert(InputIterator first, InputIterator last)
+    {
+        for (; first != last; ++first)
+            emplace(*first);
+    }
+
+    void insert(initializer_list<value_type> values)
+    { insert(values.begin(), values.end()); }
+
+    template<typename... Args>
+    iterator emplace(Args &&... args)
+    { return this->emplaceEqual(this->end(), spectator::forward<Args>(args)...); }
+
+    template<typename... Args>
+    iterator emplace_hint(const_iterator hint, Args &&... args)
+    { return this->emplaceEqual(hint, spectator::forward<Args>(args)...); }
+};
+
+template<typename Key, typename T, typename Compare, typename Alloc>
+void swap(multimap<Key, T, Compare, Alloc> &a, multimap<Key, T, Compare, Alloc> &b)
+{ a.swap(b); }
+
+} // close namespace spectator
+
+#endif

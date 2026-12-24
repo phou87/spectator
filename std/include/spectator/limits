@@ -1,0 +1,267 @@
+// -*- C++ -*-
+#ifndef SPECTATOR_LIMITS
+#define SPECTATOR_LIMITS
+
+// <limits>: what is the biggest int? How precise is a double?
+//
+//     numeric_limits<int>::max()
+
+#include <cfloat>
+#include "parts/type_traits/logic.h"
+#include "parts/type_traits/primary_types.h"
+#include "parts/type_traits/type_properties.h"
+#include "parts/type_traits/type_relationships.h"
+
+namespace spectator {
+
+// What happens when a result falls in between two floating point numbers.
+enum float_round_style {
+    round_indeterminate = -1,
+    round_toward_zero = 0,
+    round_to_nearest = 1,
+    round_toward_infinity = 2,
+    round_toward_neg_infinity = 3
+};
+
+// Are there extra tiny ("denormal") numbers, just above zero?
+enum float_denorm_style {
+    denorm_indeterminate = -1,
+    denorm_absent = 0,
+    denorm_present = 1
+};
+
+// ---- Types that are not numbers: everything is 0 or false ----
+
+template<typename T>
+struct NoLimits {
+    static constexpr bool is_specialized = false;
+    static constexpr bool is_signed = false;
+    static constexpr bool is_integer = false;
+    static constexpr bool is_exact = false;
+    static constexpr bool is_bounded = false;
+    static constexpr bool is_modulo = false;
+    static constexpr bool is_iec559 = false;
+    static constexpr bool has_infinity = false;
+    static constexpr bool has_quiet_NaN = false;
+    static constexpr bool has_signaling_NaN = false;
+    static constexpr float_denorm_style has_denorm = denorm_absent;
+    static constexpr bool has_denorm_loss = false;
+    static constexpr float_round_style round_style = round_toward_zero;
+    static constexpr bool traps = false;
+    static constexpr bool tinyness_before = false;
+    static constexpr int radix = 0;
+    static constexpr int digits = 0;
+    static constexpr int digits10 = 0;
+    static constexpr int max_digits10 = 0;
+    static constexpr int min_exponent = 0;
+    static constexpr int min_exponent10 = 0;
+    static constexpr int max_exponent = 0;
+    static constexpr int max_exponent10 = 0;
+
+    static constexpr T min() noexcept { return T(); }
+    static constexpr T max() noexcept { return T(); }
+    static constexpr T lowest() noexcept { return T(); }
+    static constexpr T epsilon() noexcept { return T(); }
+    static constexpr T round_error() noexcept { return T(); }
+    static constexpr T infinity() noexcept { return T(); }
+    static constexpr T quiet_NaN() noexcept { return T(); }
+    static constexpr T signaling_NaN() noexcept { return T(); }
+    static constexpr T denorm_min() noexcept { return T(); }
+};
+
+// ---- Whole numbers: we can calculate everything from the size ----
+
+template<typename T>
+struct IntegerLimits : public NoLimits<T> {
+    static constexpr bool is_specialized = true;
+    static constexpr bool is_signed = spectator::is_signed<T>::value;
+    static constexpr bool is_integer = true;
+    static constexpr bool is_exact = true;
+    static constexpr bool is_bounded = true;
+    static constexpr bool traps = true;   // Dividing by 0 stops the program.
+
+    // Do numbers that are too big wrap around? They do if they are unsigned.
+    static constexpr bool is_modulo = !is_signed && !is_same<T, bool>::value;
+    static constexpr int radix = 2;
+
+    // The number of bits, without the one for the sign. (A bool uses 1 bit of its
+    // byte.)
+    static constexpr int digits =
+        is_same<T, bool>::value ? 1 : static_cast<int>(sizeof(T) * 8) - (is_signed ? 1 : 0);
+
+    // Each bit is worth log10(2) = 0.30103 decimal digits.
+    static constexpr int digits10 = digits * 30103L / 100000;
+
+    // All bits are 1. That is 2^digits - 1, but 2^digits does not fit. So take
+    // 2^(digits - 1) - 1, double it, and add 1.
+    static constexpr T max() noexcept
+    { return static_cast<T>(((((1ULL << (digits - 1)) - 1) << 1) + 1)); }
+
+    static constexpr T min() noexcept
+    { return is_signed ? static_cast<T>(-max() - 1) : T(0); }
+
+    static constexpr T lowest() noexcept { return min(); }
+};
+
+// ---- Floating point numbers: the compiler knows, and tells us in <cfloat> ----
+
+template<typename T, int Digits, int Digits10, int MaxDigits10,
+         int MinExponent, int MinExponent10, int MaxExponent, int MaxExponent10>
+struct FloatLimits : public NoLimits<T> {
+    static constexpr bool is_specialized = true;
+    static constexpr bool is_signed = true;
+    static constexpr bool is_bounded = true;
+    static constexpr bool is_iec559 = true;
+    static constexpr bool has_infinity = true;
+    static constexpr bool has_quiet_NaN = true;
+    static constexpr bool has_signaling_NaN = true;
+    static constexpr float_denorm_style has_denorm = denorm_present;
+    static constexpr float_round_style round_style = round_to_nearest;
+    static constexpr int radix = 2;
+    static constexpr int digits = Digits;
+    static constexpr int digits10 = Digits10;
+    static constexpr int max_digits10 = MaxDigits10;
+    static constexpr int min_exponent = MinExponent;
+    static constexpr int min_exponent10 = MinExponent10;
+    static constexpr int max_exponent = MaxExponent;
+    static constexpr int max_exponent10 = MaxExponent10;
+
+    static constexpr T round_error() noexcept { return T(0.5); }
+};
+
+template<typename T, typename = void>
+struct LimitsSelector : public NoLimits<T> { };
+
+template<typename T>
+struct LimitsSelector<T, typename enable_if<is_integral<T>::value>::type>
+    : public IntegerLimits<T> { };
+
+// This works for every whole number type at once.
+template<typename T>
+struct numeric_limits : public LimitsSelector<T> { };
+
+// Careful: for floating point, min() is the smallest number ABOVE zero. Use
+// lowest() for the most negative number.
+template<>
+struct numeric_limits<float> : public FloatLimits<
+    float, FLT_MANT_DIG, FLT_DIG, 9, FLT_MIN_EXP, FLT_MIN_10_EXP, FLT_MAX_EXP, FLT_MAX_10_EXP> {
+    static constexpr float min() noexcept { return FLT_MIN; }
+    static constexpr float max() noexcept { return FLT_MAX; }
+    static constexpr float lowest() noexcept { return -FLT_MAX; }
+    static constexpr float epsilon() noexcept { return FLT_EPSILON; }
+    static constexpr float infinity() noexcept { return __builtin_huge_valf(); }
+    static constexpr float quiet_NaN() noexcept { return __builtin_nanf(""); }
+    static constexpr float signaling_NaN() noexcept { return __builtin_nansf(""); }
+    static constexpr float denorm_min() noexcept { return __FLT_DENORM_MIN__; }
+};
+
+template<>
+struct numeric_limits<double> : public FloatLimits<
+    double, DBL_MANT_DIG, DBL_DIG, 17, DBL_MIN_EXP, DBL_MIN_10_EXP, DBL_MAX_EXP, DBL_MAX_10_EXP> {
+    static constexpr double min() noexcept { return DBL_MIN; }
+    static constexpr double max() noexcept { return DBL_MAX; }
+    static constexpr double lowest() noexcept { return -DBL_MAX; }
+    static constexpr double epsilon() noexcept { return DBL_EPSILON; }
+    static constexpr double infinity() noexcept { return __builtin_huge_val(); }
+    static constexpr double quiet_NaN() noexcept { return __builtin_nan(""); }
+    static constexpr double signaling_NaN() noexcept { return __builtin_nans(""); }
+    static constexpr double denorm_min() noexcept { return __DBL_DENORM_MIN__; }
+};
+
+// A long double differs between computers. The number of decimals that you need is
+// 2 + the number of bits times log10(2).
+template<>
+struct numeric_limits<long double> : public FloatLimits<
+    long double, LDBL_MANT_DIG, LDBL_DIG, 2 + LDBL_MANT_DIG * 30103L / 100000,
+    LDBL_MIN_EXP, LDBL_MIN_10_EXP, LDBL_MAX_EXP, LDBL_MAX_10_EXP> {
+    static constexpr long double min() noexcept { return LDBL_MIN; }
+    static constexpr long double max() noexcept { return LDBL_MAX; }
+    static constexpr long double lowest() noexcept { return -LDBL_MAX; }
+    static constexpr long double epsilon() noexcept { return LDBL_EPSILON; }
+    static constexpr long double infinity() noexcept { return __builtin_huge_vall(); }
+    static constexpr long double quiet_NaN() noexcept { return __builtin_nanl(""); }
+    static constexpr long double signaling_NaN() noexcept { return __builtin_nansl(""); }
+    static constexpr long double denorm_min() noexcept { return __LDBL_DENORM_MIN__; }
+};
+
+// "const int" has the same limits as int.
+template<typename T> struct numeric_limits<T const> : public numeric_limits<T> { };
+template<typename T> struct numeric_limits<T volatile> : public numeric_limits<T> { };
+template<typename T> struct numeric_limits<T const volatile> : public numeric_limits<T> { };
+
+// You can stop reading here. These are the definitions that C++11 wants for static
+// constexpr members, as in integral_constant.h.
+
+template<typename T> constexpr bool NoLimits<T>::is_specialized;
+template<typename T> constexpr bool NoLimits<T>::is_signed;
+template<typename T> constexpr bool NoLimits<T>::is_integer;
+template<typename T> constexpr bool NoLimits<T>::is_exact;
+template<typename T> constexpr bool NoLimits<T>::is_bounded;
+template<typename T> constexpr bool NoLimits<T>::is_modulo;
+template<typename T> constexpr bool NoLimits<T>::is_iec559;
+template<typename T> constexpr bool NoLimits<T>::has_infinity;
+template<typename T> constexpr bool NoLimits<T>::has_quiet_NaN;
+template<typename T> constexpr bool NoLimits<T>::has_signaling_NaN;
+template<typename T> constexpr float_denorm_style NoLimits<T>::has_denorm;
+template<typename T> constexpr bool NoLimits<T>::has_denorm_loss;
+template<typename T> constexpr float_round_style NoLimits<T>::round_style;
+template<typename T> constexpr bool NoLimits<T>::traps;
+template<typename T> constexpr bool NoLimits<T>::tinyness_before;
+template<typename T> constexpr int NoLimits<T>::radix;
+template<typename T> constexpr int NoLimits<T>::digits;
+template<typename T> constexpr int NoLimits<T>::digits10;
+template<typename T> constexpr int NoLimits<T>::max_digits10;
+template<typename T> constexpr int NoLimits<T>::min_exponent;
+template<typename T> constexpr int NoLimits<T>::min_exponent10;
+template<typename T> constexpr int NoLimits<T>::max_exponent;
+template<typename T> constexpr int NoLimits<T>::max_exponent10;
+
+template<typename T> constexpr bool IntegerLimits<T>::is_specialized;
+template<typename T> constexpr bool IntegerLimits<T>::is_signed;
+template<typename T> constexpr bool IntegerLimits<T>::is_integer;
+template<typename T> constexpr bool IntegerLimits<T>::is_exact;
+template<typename T> constexpr bool IntegerLimits<T>::is_bounded;
+template<typename T> constexpr bool IntegerLimits<T>::is_modulo;
+template<typename T> constexpr bool IntegerLimits<T>::traps;
+template<typename T> constexpr int IntegerLimits<T>::radix;
+template<typename T> constexpr int IntegerLimits<T>::digits;
+template<typename T> constexpr int IntegerLimits<T>::digits10;
+
+template<typename T, int A, int B, int C, int D, int E, int F, int G>
+constexpr bool FloatLimits<T, A, B, C, D, E, F, G>::is_specialized;
+template<typename T, int A, int B, int C, int D, int E, int F, int G>
+constexpr bool FloatLimits<T, A, B, C, D, E, F, G>::is_signed;
+template<typename T, int A, int B, int C, int D, int E, int F, int G>
+constexpr bool FloatLimits<T, A, B, C, D, E, F, G>::is_bounded;
+template<typename T, int A, int B, int C, int D, int E, int F, int G>
+constexpr bool FloatLimits<T, A, B, C, D, E, F, G>::is_iec559;
+template<typename T, int A, int B, int C, int D, int E, int F, int G>
+constexpr bool FloatLimits<T, A, B, C, D, E, F, G>::has_infinity;
+template<typename T, int A, int B, int C, int D, int E, int F, int G>
+constexpr bool FloatLimits<T, A, B, C, D, E, F, G>::has_quiet_NaN;
+template<typename T, int A, int B, int C, int D, int E, int F, int G>
+constexpr bool FloatLimits<T, A, B, C, D, E, F, G>::has_signaling_NaN;
+template<typename T, int A, int B, int C, int D, int E, int F, int G>
+constexpr float_denorm_style FloatLimits<T, A, B, C, D, E, F, G>::has_denorm;
+template<typename T, int A, int B, int C, int D, int E, int F, int G>
+constexpr float_round_style FloatLimits<T, A, B, C, D, E, F, G>::round_style;
+template<typename T, int A, int B, int C, int D, int E, int F, int G>
+constexpr int FloatLimits<T, A, B, C, D, E, F, G>::radix;
+template<typename T, int A, int B, int C, int D, int E, int F, int G>
+constexpr int FloatLimits<T, A, B, C, D, E, F, G>::digits;
+template<typename T, int A, int B, int C, int D, int E, int F, int G>
+constexpr int FloatLimits<T, A, B, C, D, E, F, G>::digits10;
+template<typename T, int A, int B, int C, int D, int E, int F, int G>
+constexpr int FloatLimits<T, A, B, C, D, E, F, G>::max_digits10;
+template<typename T, int A, int B, int C, int D, int E, int F, int G>
+constexpr int FloatLimits<T, A, B, C, D, E, F, G>::min_exponent;
+template<typename T, int A, int B, int C, int D, int E, int F, int G>
+constexpr int FloatLimits<T, A, B, C, D, E, F, G>::min_exponent10;
+template<typename T, int A, int B, int C, int D, int E, int F, int G>
+constexpr int FloatLimits<T, A, B, C, D, E, F, G>::max_exponent;
+template<typename T, int A, int B, int C, int D, int E, int F, int G>
+constexpr int FloatLimits<T, A, B, C, D, E, F, G>::max_exponent10;
+
+} // close namespace spectator
+
+#endif

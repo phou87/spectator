@@ -1,0 +1,474 @@
+// -*- C++ -*-
+#ifndef SPECTATOR_TUPLE
+#define SPECTATOR_TUPLE
+
+// <tuple>: like a pair, but with any number of values.
+//
+// A tuple has its first value (the "head"), and a smaller tuple with the rest (the
+// "tail"):
+//
+//     tuple<int, char, bool>:
+//         int head;
+//         tuple<char, bool> tail;
+//
+// This ends with tuple<>, which is empty. So most functions here do something to
+// the head, and then to the tail.
+
+#include "parts/basic_types.h"
+#include "parts/type_traits/logic.h"
+#include "parts/type_traits/other_transformations.h"
+#include "parts/type_traits/type_relationships.h"
+#include "parts/utility/index_sequence.h"
+#include "parts/utility/move_forward.h"
+#include "parts/utility/pair.h"
+#include "parts/utility/swap.h"
+
+namespace spectator {
+
+template<typename... Types>
+class tuple;
+
+// IsEachConvertible<From<A, B>, To<X, Y>> is true if A converts to X, and B
+// converts to Y.
+template<typename... Types>
+struct TypeList { };
+
+template<typename From, typename To>
+struct IsEachConvertible : public false_type { };
+
+template<>
+struct IsEachConvertible<TypeList<>, TypeList<>> : public true_type { };
+
+template<typename From, typename... FromRest, typename To, typename... ToRest>
+struct IsEachConvertible<TypeList<From, FromRest...>, TypeList<To, ToRest...>> : public And<
+    is_convertible<From, To>,
+    IsEachConvertible<TypeList<FromRest...>, TypeList<ToRest...>>
+> { };
+
+// The end of the line: a tuple with nothing in it.
+template<>
+class tuple<> {
+public:
+    void swap(tuple &) noexcept { }
+};
+
+template<typename Head, typename... Tail>
+class tuple<Head, Tail...> {
+public:
+    constexpr tuple() : head_(), tail_() { }
+
+    explicit tuple(const Head &head, const Tail &... tail)
+        : head_(head), tail_(tail...) { }
+
+    // Accepts anything that converts to the right types. The first condition keeps
+    // out copies of a whole tuple.
+    template<typename OtherHead, typename... OtherTail, typename = typename enable_if<And<
+        Not<is_same<typename decay<OtherHead>::type, tuple>>,
+        IsEachConvertible<TypeList<OtherHead, OtherTail...>, TypeList<Head, Tail...>>
+    >::value>::type>
+    explicit tuple(OtherHead &&head, OtherTail &&... tail)
+        : head_(spectator::forward<OtherHead>(head)),
+          tail_(spectator::forward<OtherTail>(tail)...) { }
+
+    tuple(const tuple &) = default;
+    tuple(tuple &&) = default;
+
+    // From a tuple of other types.
+    template<typename OtherHead, typename... OtherTail, typename = typename enable_if<
+        IsEachConvertible<TypeList<const OtherHead &, const OtherTail &...>,
+                          TypeList<Head, Tail...>>::value>::type>
+    tuple(const tuple<OtherHead, OtherTail...> &other)
+        : head_(other.head_), tail_(other.tail_) { }
+
+    template<typename OtherHead, typename... OtherTail, typename = typename enable_if<
+        IsEachConvertible<TypeList<OtherHead, OtherTail...>,
+                          TypeList<Head, Tail...>>::value>::type>
+    tuple(tuple<OtherHead, OtherTail...> &&other)
+        : head_(spectator::forward<OtherHead>(other.head_)),
+          tail_(spectator::move(other.tail_)) { }
+
+    // From a pair, if this tuple has exactly two values.
+    template<typename First, typename Second, typename = typename enable_if<
+        IsEachConvertible<TypeList<const First &, const Second &>,
+                          TypeList<Head, Tail...>>::value>::type>
+    tuple(const pair<First, Second> &other)
+        : head_(other.first), tail_(other.second) { }
+
+    template<typename First, typename Second, typename = typename enable_if<
+        IsEachConvertible<TypeList<First, Second>, TypeList<Head, Tail...>>::value>::type>
+    tuple(pair<First, Second> &&other)
+        : head_(spectator::forward<First>(other.first)),
+          tail_(spectator::forward<Second>(other.second)) { }
+
+    tuple &operator=(const tuple &other)
+    {
+        head_ = other.head_;
+        tail_ = other.tail_;
+        return *this;
+    }
+
+    tuple &operator=(tuple &&other)
+    noexcept(is_nothrow_move_assignable<Head>::value &&
+             is_nothrow_move_assignable<tuple<Tail...>>::value)
+    {
+        head_ = spectator::forward<Head>(other.head_);
+        tail_ = spectator::move(other.tail_);
+        return *this;
+    }
+
+    template<typename OtherHead, typename... OtherTail>
+    tuple &operator=(const tuple<OtherHead, OtherTail...> &other)
+    {
+        static_assert(sizeof...(Tail) == sizeof...(OtherTail), "the tuples differ in size");
+        head_ = other.head_;
+        tail_ = other.tail_;
+        return *this;
+    }
+
+    template<typename OtherHead, typename... OtherTail>
+    tuple &operator=(tuple<OtherHead, OtherTail...> &&other)
+    {
+        static_assert(sizeof...(Tail) == sizeof...(OtherTail), "the tuples differ in size");
+        head_ = spectator::forward<OtherHead>(other.head_);
+        tail_ = spectator::move(other.tail_);
+        return *this;
+    }
+
+    template<typename First, typename Second>
+    tuple &operator=(const pair<First, Second> &other)
+    {
+        static_assert(sizeof...(Tail) == 1, "only a tuple of two values can hold a pair");
+        head_ = other.first;
+        tail_.head_ = other.second;
+        return *this;
+    }
+
+    template<typename First, typename Second>
+    tuple &operator=(pair<First, Second> &&other)
+    {
+        static_assert(sizeof...(Tail) == 1, "only a tuple of two values can hold a pair");
+        head_ = spectator::forward<First>(other.first);
+        tail_.head_ = spectator::forward<Second>(other.second);
+        return *this;
+    }
+
+    void swap(tuple &other)
+    {
+        using spectator::swap;
+        swap(head_, other.head_);
+        tail_.swap(other.tail_);
+    }
+
+private:
+    // Tuples of all types may look inside each other, and so may get().
+    template<typename...>
+    friend class tuple;
+
+    template<size_t>
+    friend struct TupleElementFinder;
+
+    Head head_;
+    tuple<Tail...> tail_;
+};
+
+template<typename... Types>
+void swap(tuple<Types...> &a, tuple<Types...> &b)
+{ a.swap(b); }
+
+// ---- tuple_size: how many values are there? ----
+
+template<typename T>
+struct tuple_size;
+
+template<typename... Types>
+struct tuple_size<tuple<Types...>> : public integral_constant<size_t, sizeof...(Types)> { };
+
+template<typename First, typename Second>
+struct tuple_size<pair<First, Second>> : public integral_constant<size_t, 2> { };
+
+template<typename T>
+struct tuple_size<T const> : public tuple_size<T> { };
+
+// ---- tuple_element: what is the type of value number I? ----
+
+template<size_t I, typename T>
+struct tuple_element;
+
+// Number 0 is the head. Any other number I is number I - 1 of the tail.
+template<typename Head, typename... Tail>
+struct tuple_element<0, tuple<Head, Tail...>> {
+    typedef Head type;
+};
+
+template<size_t I, typename Head, typename... Tail>
+struct tuple_element<I, tuple<Head, Tail...>> : public tuple_element<I - 1, tuple<Tail...>> { };
+
+template<typename First, typename Second>
+struct tuple_element<0, pair<First, Second>> {
+    typedef First type;
+};
+
+template<typename First, typename Second>
+struct tuple_element<1, pair<First, Second>> {
+    typedef Second type;
+};
+
+template<size_t I, typename T>
+struct tuple_element<I, T const> {
+    typedef typename add_const<typename tuple_element<I, T>::type>::type type;
+};
+
+// ---- get<I>(t): value number I ----
+
+template<size_t I>
+struct TupleElementFinder {
+    template<typename Result, typename Tuple>
+    static Result &find(Tuple &t) noexcept
+    { return TupleElementFinder<I - 1>::template find<Result>(t.tail_); }
+};
+
+template<>
+struct TupleElementFinder<0> {
+    template<typename Result, typename Tuple>
+    static Result &find(Tuple &t) noexcept
+    { return t.head_; }
+};
+
+template<size_t I, typename... Types>
+typename tuple_element<I, tuple<Types...>>::type &get(tuple<Types...> &t) noexcept
+{
+    typedef typename tuple_element<I, tuple<Types...>>::type Result;
+    return TupleElementFinder<I>::template find<Result>(t);
+}
+
+template<size_t I, typename... Types>
+const typename tuple_element<I, tuple<Types...>>::type &get(const tuple<Types...> &t) noexcept
+{
+    typedef const typename tuple_element<I, tuple<Types...>>::type Result;
+    return TupleElementFinder<I>::template find<Result>(t);
+}
+
+template<size_t I, typename... Types>
+typename tuple_element<I, tuple<Types...>>::type &&get(tuple<Types...> &&t) noexcept
+{
+    typedef typename tuple_element<I, tuple<Types...>>::type Result;
+    return static_cast<Result &&>(spectator::get<I>(t));
+}
+
+// The same for a pair.
+
+template<size_t I>
+struct PairElementFinder;
+
+template<>
+struct PairElementFinder<0> {
+    template<typename Result, typename Pair>
+    static Result &find(Pair &p) noexcept
+    { return p.first; }
+};
+
+template<>
+struct PairElementFinder<1> {
+    template<typename Result, typename Pair>
+    static Result &find(Pair &p) noexcept
+    { return p.second; }
+};
+
+template<size_t I, typename First, typename Second>
+typename tuple_element<I, pair<First, Second>>::type &get(pair<First, Second> &p) noexcept
+{
+    typedef typename tuple_element<I, pair<First, Second>>::type Result;
+    return PairElementFinder<I>::template find<Result>(p);
+}
+
+template<size_t I, typename First, typename Second>
+const typename tuple_element<I, pair<First, Second>>::type &
+get(const pair<First, Second> &p) noexcept
+{
+    typedef const typename tuple_element<I, pair<First, Second>>::type Result;
+    return PairElementFinder<I>::template find<Result>(p);
+}
+
+template<size_t I, typename First, typename Second>
+typename tuple_element<I, pair<First, Second>>::type &&get(pair<First, Second> &&p) noexcept
+{
+    typedef typename tuple_element<I, pair<First, Second>>::type Result;
+    return static_cast<Result &&>(spectator::get<I>(p));
+}
+
+// ---- Making tuples ----
+
+// A tuple holding copies of the arguments.
+template<typename... Types>
+tuple<typename StoredType<Types>::type...> make_tuple(Types &&... args)
+{ return tuple<typename StoredType<Types>::type...>(spectator::forward<Types>(args)...); }
+
+// A tuple of references to the arguments. It lets you unpack another tuple:
+//
+//     int id; string name;
+//     tie(id, name) = make_tuple(7, "Ada");
+template<typename... Types>
+tuple<Types &...> tie(Types &... args) noexcept
+{ return tuple<Types &...>(args...); }
+
+// Pass "ignore" to tie() for a value that you do not want.
+struct IgnoreEverything {
+    template<typename T>
+    const IgnoreEverything &operator=(const T &) const
+    { return *this; }
+};
+
+const IgnoreEverything ignore = IgnoreEverything();
+
+// Bundles up arguments to pass them along. Use it right away, because it holds
+// references.
+template<typename... Types>
+tuple<Types &&...> forward_as_tuple(Types &&... args) noexcept
+{ return tuple<Types &&...>(spectator::forward<Types>(args)...); }
+
+// ---- tuple_cat: gluing tuples together ----
+
+// First we work out the type: tuple<A, B> and tuple<C> make tuple<A, B, C>.
+template<typename... Tuples>
+struct TupleCatResult;
+
+template<>
+struct TupleCatResult<> {
+    typedef tuple<> type;
+};
+
+template<typename Tuple, typename Indexes = typename MakeIndexSequence<tuple_size<Tuple>::value>::type>
+struct AsTuple;
+
+template<typename Tuple, size_t... Is>
+struct AsTuple<Tuple, IndexSequence<Is...>> {
+    typedef tuple<typename tuple_element<Is, Tuple>::type...> type;
+};
+
+template<typename First, typename Second>
+struct CatTwoTypes;
+
+template<typename... Firsts, typename... Seconds>
+struct CatTwoTypes<tuple<Firsts...>, tuple<Seconds...>> {
+    typedef tuple<Firsts..., Seconds...> type;
+};
+
+template<typename First, typename... Rest>
+struct TupleCatResult<First, Rest...> {
+    typedef typename CatTwoTypes<
+        typename AsTuple<typename remove_cv<typename remove_reference<First>::type>::type>::type,
+        typename TupleCatResult<Rest...>::type
+    >::type type;
+};
+
+// Then we do the work, two tuples at a time.
+template<typename Result, typename First, size_t... FirstIs, typename Second, size_t... SecondIs>
+Result catTwoTuples(First &&first, IndexSequence<FirstIs...>,
+                    Second &&second, IndexSequence<SecondIs...>)
+{
+    return Result(spectator::get<FirstIs>(spectator::forward<First>(first))...,
+                  spectator::get<SecondIs>(spectator::forward<Second>(second))...);
+}
+
+inline tuple<> tuple_cat()
+{ return tuple<>(); }
+
+template<typename First, typename... Rest>
+typename TupleCatResult<First, Rest...>::type tuple_cat(First &&first, Rest &&... rest)
+{
+    typedef typename TupleCatResult<First, Rest...>::type Result;
+    typedef typename TupleCatResult<Rest...>::type RestResult;
+    typedef typename remove_reference<First>::type FirstTuple;
+
+    return catTwoTuples<Result>(
+        spectator::forward<First>(first),
+        typename MakeIndexSequence<tuple_size<FirstTuple>::value>::type(),
+        spectator::tuple_cat(spectator::forward<Rest>(rest)...),
+        typename MakeIndexSequence<tuple_size<RestResult>::value>::type());
+}
+
+// ---- Comparing ----
+
+// Compares value number I, then moves on to I + 1, until it reaches Size.
+template<size_t I, size_t Size>
+struct TupleComparer {
+    template<typename A, typename B>
+    static bool isEqual(const A &a, const B &b)
+    {
+        return spectator::get<I>(a) == spectator::get<I>(b) &&
+               TupleComparer<I + 1, Size>::isEqual(a, b);
+    }
+
+    template<typename A, typename B>
+    static bool isLess(const A &a, const B &b)
+    {
+        if (spectator::get<I>(a) < spectator::get<I>(b)) return true;
+        if (spectator::get<I>(b) < spectator::get<I>(a)) return false;
+        return TupleComparer<I + 1, Size>::isLess(a, b);
+    }
+};
+
+template<size_t Size>
+struct TupleComparer<Size, Size> {
+    template<typename A, typename B>
+    static bool isEqual(const A &, const B &) { return true; }
+
+    template<typename A, typename B>
+    static bool isLess(const A &, const B &) { return false; }
+};
+
+template<typename... As, typename... Bs>
+bool operator==(const tuple<As...> &a, const tuple<Bs...> &b)
+{
+    static_assert(sizeof...(As) == sizeof...(Bs), "the tuples differ in size");
+    return TupleComparer<0, sizeof...(As)>::isEqual(a, b);
+}
+
+template<typename... As, typename... Bs>
+bool operator<(const tuple<As...> &a, const tuple<Bs...> &b)
+{
+    static_assert(sizeof...(As) == sizeof...(Bs), "the tuples differ in size");
+    return TupleComparer<0, sizeof...(As)>::isLess(a, b);
+}
+
+template<typename... As, typename... Bs>
+bool operator!=(const tuple<As...> &a, const tuple<Bs...> &b)
+{ return !(a == b); }
+
+template<typename... As, typename... Bs>
+bool operator>(const tuple<As...> &a, const tuple<Bs...> &b)
+{ return b < a; }
+
+template<typename... As, typename... Bs>
+bool operator<=(const tuple<As...> &a, const tuple<Bs...> &b)
+{ return !(b < a); }
+
+template<typename... As, typename... Bs>
+bool operator>=(const tuple<As...> &a, const tuple<Bs...> &b)
+{ return !(a < b); }
+
+// ---- pair's piecewise constructor, now that tuple exists ----
+
+template<typename First, typename Second>
+template<typename... FirstArgs, typename... SecondArgs>
+pair<First, Second>::pair(piecewise_construct_t,
+                          tuple<FirstArgs...> firstArgs,
+                          tuple<SecondArgs...> secondArgs)
+    : pair(firstArgs, typename MakeIndexSequence<sizeof...(FirstArgs)>::type(),
+           secondArgs, typename MakeIndexSequence<sizeof...(SecondArgs)>::type()) { }
+
+template<typename First, typename Second>
+template<typename... FirstArgs, size_t... FirstIs, typename... SecondArgs, size_t... SecondIs>
+pair<First, Second>::pair(tuple<FirstArgs...> &firstArgs, IndexSequence<FirstIs...>,
+                          tuple<SecondArgs...> &secondArgs, IndexSequence<SecondIs...>)
+    : first(spectator::forward<FirstArgs>(spectator::get<FirstIs>(firstArgs))...),
+      second(spectator::forward<SecondArgs>(spectator::get<SecondIs>(secondArgs))...)
+{
+    // Avoids a warning about unused parameters, for an empty tuple.
+    (void)firstArgs;
+    (void)secondArgs;
+}
+
+} // close namespace spectator
+
+#endif

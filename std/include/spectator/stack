@@ -1,0 +1,89 @@
+// -*- C++ -*-
+#ifndef SPECTATOR_STACK
+#define SPECTATOR_STACK
+
+// <stack>: a pile of things. The last one in is the first one out.
+//
+// Another container does all the work. The point is what you can NOT do: nobody
+// can touch the ones in the middle.
+
+#include "deque"
+#include "parts/utility/move_forward.h"
+#include "parts/utility/swap.h"
+
+namespace spectator {
+
+template<typename T, typename Container = deque<T>>
+class stack {
+public:
+    typedef Container container_type;
+    typedef typename Container::value_type value_type;
+    typedef typename Container::size_type size_type;
+    typedef typename Container::reference reference;
+    typedef typename Container::const_reference const_reference;
+
+    stack() : c() { }
+    explicit stack(const Container &container) : c(container) { }
+    explicit stack(Container &&container) : c(spectator::move(container)) { }
+
+    bool empty() const { return c.empty(); }
+    size_type size() const { return c.size(); }
+
+    reference top() { return c.back(); }
+    const_reference top() const { return c.back(); }
+
+    void push(const value_type &value) { c.push_back(value); }
+    void push(value_type &&value) { c.push_back(spectator::move(value)); }
+
+    template<typename... Args>
+    void emplace(Args &&... args) { c.emplace_back(spectator::forward<Args>(args)...); }
+
+    void pop() { c.pop_back(); }
+
+    void swap(stack &other)
+    {
+        using spectator::swap;
+        swap(c, other.c);
+    }
+
+    template<typename U, typename C>
+    friend bool operator==(const stack<U, C> &a, const stack<U, C> &b);
+
+    template<typename U, typename C>
+    friend bool operator<(const stack<U, C> &a, const stack<U, C> &b);
+
+protected:
+    Container c;   // The standard gives this name to it.
+};
+
+template<typename T, typename Container>
+void swap(stack<T, Container> &a, stack<T, Container> &b)
+{ a.swap(b); }
+
+template<typename T, typename Container>
+bool operator==(const stack<T, Container> &a, const stack<T, Container> &b)
+{ return a.c == b.c; }
+
+template<typename T, typename Container>
+bool operator<(const stack<T, Container> &a, const stack<T, Container> &b)
+{ return a.c < b.c; }
+
+template<typename T, typename Container>
+bool operator!=(const stack<T, Container> &a, const stack<T, Container> &b)
+{ return !(a == b); }
+
+template<typename T, typename Container>
+bool operator>(const stack<T, Container> &a, const stack<T, Container> &b)
+{ return b < a; }
+
+template<typename T, typename Container>
+bool operator<=(const stack<T, Container> &a, const stack<T, Container> &b)
+{ return !(b < a); }
+
+template<typename T, typename Container>
+bool operator>=(const stack<T, Container> &a, const stack<T, Container> &b)
+{ return !(a < b); }
+
+} // close namespace spectator
+
+#endif

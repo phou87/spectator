@@ -1,0 +1,536 @@
+// -*- C++ -*-
+#ifndef SPECTATOR_LIST
+#define SPECTATOR_LIST
+
+// <list>: a chain of elements, in which each knows the ones next to it.
+//
+// Each element is in a "node" of its own. Inserting and removing only changes the
+// neighbours, so that is always quick, but you cannot jump to the tenth element.
+//
+// An extra node without a value, the anchor, makes the chain into a circle. It is
+// where end() points. Thanks to it, every node has a node before and after it.
+//
+//          +-------------------------------------------+
+//          v                                           |
+//     [ anchor ] <--> [ A ] <--> [ B ] <--> [ C ] <----+
+
+#include "initializer_list"
+#include "parts/algorithm/compare_ranges.h"
+#include "parts/basic_types.h"
+#include "parts/functional/comparisons.h"
+#include "parts/iterator/iterator_traits.h"
+#include "parts/iterator/moving_iterators.h"
+#include "parts/iterator/reverse_iterator.h"
+#include "parts/memory/addressof.h"
+#include "parts/memory/allocator.h"
+#include "parts/memory/allocator_traits.h"
+#include "parts/memory/node_maker.h"
+#include "parts/type_traits/logic.h"
+#include "parts/utility/move_forward.h"
+#include "parts/utility/swap.h"
+
+namespace spectator {
+
+// The anchor is only this.
+struct ListNodeBase {
+    ListNodeBase *previous;
+    ListNodeBase *next;
+
+    ListNodeBase() : previous(this), next(this) { }
+
+    // Puts the nodes from "first" up to and including "last" before this one.
+    void linkBefore(ListNodeBase *first, ListNodeBase *last) noexcept
+    {
+        first->previous = previous;
+        last->next = this;
+        previous->next = first;
+        previous = last;
+    }
+
+    // Takes those nodes out of their chain.
+    static void unlink(ListNodeBase *first, ListNodeBase *last) noexcept
+    {
+        first->previous->next = last->next;
+        last->next->previous = first->previous;
+    }
+};
+
+template<typename T>
+struct ListNode : public ListNodeBase {
+    union { T value; };   // See node_maker.h for the union.
+
+    ListNode() { }
+    ~ListNode() { }
+};
+
+template<typename T, bool IsConst>
+class ListIterator {
+public:
+    typedef bidirectional_iterator_tag iterator_category;
+    typedef T value_type;
+    typedef ptrdiff_t difference_type;
+    typedef typename conditional<IsConst, const T *, T *>::type pointer;
+    typedef typename conditional<IsConst, const T &, T &>::type reference;
+
+    ListIterator() : node_(nullptr) { }
+    explicit ListIterator(ListNodeBase *node) : node_(node) { }
+
+    // An iterator converts to a const_iterator.
+    operator ListIterator<T, true>() const { return ListIterator<T, true>(node_); }
+
+    reference operator*() const { return static_cast<ListNode<T> *>(node_)->value; }
+    pointer operator->() const { return spectator::addressof(**this); }
+
+    ListIterator &operator++() { node_ = node_->next; return *this; }
+    ListIterator &operator--() { node_ = node_->previous; return *this; }
+    ListIterator operator++(int) { ListIterator old = *this; ++*this; return old; }
+    ListIterator operator--(int) { ListIterator old = *this; --*this; return old; }
+
+    ListNodeBase *node() const { return node_; }
+
+private:
+    ListNodeBase *node_;
+};
+
+template<typename T, bool A, bool B>
+bool operator==(const ListIterator<T, A> &a, const ListIterator<T, B> &b)
+{ return a.node() == b.node(); }
+
+template<typename T, bool A, bool B>
+bool operator!=(const ListIterator<T, A> &a, const ListIterator<T, B> &b)
+{ return a.node() != b.node(); }
+
+template<typename T, typename Alloc = allocator<T>>
+class list {
+private:
+    typedef allocator_traits<Alloc> AllocTraits;
+    typedef ListNode<T> Node;
+    typedef NodeMaker<Node, Alloc> Maker;
+    typedef typename Maker::NodeAlloc NodeAlloc;
+    typedef typename Maker::NodeAllocTraits NodeAllocTraits;
+
+public:
+    typedef T value_type;
+    typedef Alloc allocator_type;
+    typedef typename AllocTraits::size_type size_type;
+    typedef typename AllocTraits::difference_type difference_type;
+    typedef T &reference;
+    typedef const T &const_reference;
+    typedef typename AllocTraits::pointer pointer;
+    typedef typename AllocTraits::const_pointer const_pointer;
+    typedef ListIterator<T, false> iterator;
+    typedef ListIterator<T, true> const_iterator;
+    typedef spectator::reverse_iterator<iterator> reverse_iterator;
+    typedef spectator::reverse_iterator<const_iterator> const_reverse_iterator;
+
+    // ---- Creating (see <vector> for why they start with ": list(alloc)") ----
+
+    list() : list(Alloc()) { }
+
+    explicit list(const Alloc &alloc) : alloc_(alloc), anchor_(), size_(0) { }
+
+    explicit list(size_type count) : list()
+    { resize(count); }
+
+    list(size_type count, const T &value, const Alloc &alloc = Alloc()) : list(alloc)
+    { resize(count, value); }
+
+    template<typename InputIterator,
+             typename = typename enable_if<IsIterator<InputIterator>::value>::type>
+    list(InputIterator first, InputIterator last, const Alloc &alloc = Alloc()) : list(alloc)
+    { addAll(first, last); }
+
+    list(initializer_list<T> values, const Alloc &alloc = Alloc()) : list(alloc)
+    { addAll(values.begin(), values.end()); }
+
+    list(const list &other)
+        : list(AllocTraits::select_on_container_copy_construction(other.get_allocator()))
+    { addAll(other.begin(), other.end()); }
+
+    list(const list &other, const Alloc &alloc) : list(alloc)
+    { addAll(other.begin(), other.end()); }
+
+    list(list &&other) noexcept
+        : alloc_(spectator::move(other.alloc_)), anchor_(), size_(0)
+    { takeAllNodes(end(), other); }
+
+    list(list &&other, const Alloc &alloc) : list(alloc)
+    {
+        if (alloc_ == other.alloc_) takeAllNodes(end(), other);
+        else moveElementsFrom(other);
+    }
+
+    ~list() { clear(); }
+
+    // ---- Assigning ----
+
+    list &operator=(const list &other)
+    {
+        if (this == &other) return *this;
+
+        clear();
+        copyAllocator(alloc_, other.alloc_,
+                      typename NodeAllocTraits::propagate_on_container_copy_assignment());
+        addAll(other.begin(), other.end());
+        return *this;
+    }
+
+    list &operator=(list &&other)
+    noexcept(NodeAllocTraits::propagate_on_container_move_assignment::value)
+    {
+        if (this == &other) return *this;
+
+        typedef typename NodeAllocTraits::propagate_on_container_move_assignment Propagate;
+        clear();
+        if (Propagate::value || alloc_ == other.alloc_) {
+            moveAllocator(alloc_, other.alloc_, Propagate());
+            takeAllNodes(end(), other);
+        } else {
+            moveElementsFrom(other);
+        }
+        return *this;
+    }
+
+    list &operator=(initializer_list<T> values)
+    {
+        assign(values);
+        return *this;
+    }
+
+    void assign(size_type count, const T &value)
+    {
+        list other(count, value, get_allocator());
+        clear();
+        takeAllNodes(end(), other);
+    }
+
+    template<typename InputIterator,
+             typename = typename enable_if<IsIterator<InputIterator>::value>::type>
+    void assign(InputIterator first, InputIterator last)
+    {
+        list other(first, last, get_allocator());
+        clear();
+        takeAllNodes(end(), other);
+    }
+
+    void assign(initializer_list<T> values)
+    { assign(values.begin(), values.end()); }
+
+    allocator_type get_allocator() const noexcept { return Alloc(alloc_); }
+
+    // ---- Iterators ----
+
+    iterator begin() noexcept { return iterator(anchor_.next); }
+    iterator end() noexcept { return iterator(anchor()); }
+    const_iterator begin() const noexcept { return const_iterator(anchor_.next); }
+    const_iterator end() const noexcept { return const_iterator(anchor()); }
+    const_iterator cbegin() const noexcept { return begin(); }
+    const_iterator cend() const noexcept { return end(); }
+
+    reverse_iterator rbegin() noexcept { return reverse_iterator(end()); }
+    reverse_iterator rend() noexcept { return reverse_iterator(begin()); }
+    const_reverse_iterator rbegin() const noexcept { return const_reverse_iterator(end()); }
+    const_reverse_iterator rend() const noexcept { return const_reverse_iterator(begin()); }
+    const_reverse_iterator crbegin() const noexcept { return rbegin(); }
+    const_reverse_iterator crend() const noexcept { return rend(); }
+
+    // ---- Size and ends ----
+
+    size_type size() const noexcept { return size_; }
+    size_type max_size() const noexcept { return NodeAllocTraits::max_size(alloc_); }
+    bool empty() const noexcept { return size_ == 0; }
+
+    void resize(size_type count)
+    {
+        while (size_ > count) pop_back();
+        while (size_ < count) emplace_back();
+    }
+
+    void resize(size_type count, const T &value)
+    {
+        while (size_ > count) pop_back();
+        while (size_ < count) emplace_back(value);
+    }
+
+    reference front() { return *begin(); }
+    const_reference front() const { return *begin(); }
+    reference back() { return *--end(); }
+    const_reference back() const { return *--end(); }
+
+    // ---- Adding ----
+
+    // Adds an element before this position.
+    template<typename... Args>
+    iterator emplace(const_iterator position, Args &&... args)
+    {
+        Node *node = Maker::create(alloc_, spectator::forward<Args>(args)...).release();
+        position.node()->linkBefore(node, node);
+        ++size_;
+        return iterator(node);
+    }
+
+    template<typename... Args>
+    void emplace_back(Args &&... args) { emplace(end(), spectator::forward<Args>(args)...); }
+
+    template<typename... Args>
+    void emplace_front(Args &&... args) { emplace(begin(), spectator::forward<Args>(args)...); }
+
+    void push_back(const T &value) { emplace(end(), value); }
+    void push_back(T &&value) { emplace(end(), spectator::move(value)); }
+    void push_front(const T &value) { emplace(begin(), value); }
+    void push_front(T &&value) { emplace(begin(), spectator::move(value)); }
+
+    iterator insert(const_iterator position, const T &value)
+    { return emplace(position, value); }
+
+    iterator insert(const_iterator position, T &&value)
+    { return emplace(position, spectator::move(value)); }
+
+    // To add many, first make a separate list. If something throws halfway, then
+    // this list has not changed.
+
+    iterator insert(const_iterator position, size_type count, const T &value)
+    {
+        list added(count, value, get_allocator());
+        return takeAllNodes(position, added);
+    }
+
+    template<typename InputIterator,
+             typename = typename enable_if<IsIterator<InputIterator>::value>::type>
+    iterator insert(const_iterator position, InputIterator first, InputIterator last)
+    {
+        list added(first, last, get_allocator());
+        return takeAllNodes(position, added);
+    }
+
+    iterator insert(const_iterator position, initializer_list<T> values)
+    { return insert(position, values.begin(), values.end()); }
+
+    // ---- Removing. These return the position after what was removed. ----
+
+    iterator erase(const_iterator position)
+    {
+        ListNodeBase *node = position.node();
+        ListNodeBase *next = node->next;
+        ListNodeBase::unlink(node, node);
+        Maker::destroy(alloc_, static_cast<Node *>(node));
+        --size_;
+        return iterator(next);
+    }
+
+    iterator erase(const_iterator first, const_iterator last)
+    {
+        while (first != last)
+            first = erase(first);
+        return iterator(last.node());
+    }
+
+    void pop_back() { erase(--end()); }
+    void pop_front() { erase(begin()); }
+    void clear() noexcept { erase(begin(), end()); }
+
+    template<typename Predicate>
+    void remove_if(Predicate test)
+    {
+        // Collect them first, because the test may use a value that is in one of them.
+        list removed(get_allocator());
+        for (iterator it = begin(); it != end(); ) {
+            iterator current = it;
+            ++it;
+            if (test(*current)) removed.splice(removed.end(), *this, current);
+        }
+    }
+
+    void remove(const T &value)
+    { remove_if([&value](const T &element) { return element == value; }); }
+
+    // Keeps only the first of each run of equal elements.
+    template<typename Predicate>
+    void unique(Predicate isEqual)
+    {
+        if (empty()) return;
+
+        iterator kept = begin();
+        for (iterator it = spectator::next(kept); it != end(); ) {
+            if (isEqual(*it, *kept)) it = erase(it);
+            else kept = it++;
+        }
+    }
+
+    void unique() { unique(EqualTo()); }
+
+    // ---- Moving nodes from one list to another, without copying ----
+
+    void splice(const_iterator position, list &other)
+    { takeAllNodes(position, other); }
+
+    // One element, which may also come from this list.
+    void splice(const_iterator position, list &other, const_iterator it)
+    {
+        if (position != it) splice(position, other, it, spectator::next(it));
+    }
+
+    // A range of elements, which may also come from this list.
+    void splice(const_iterator position, list &other, const_iterator first, const_iterator last)
+    {
+        if (first == last || position == last) return;
+
+        // Within one list, the size stays the same.
+        if (&other != this) {
+            const size_type count = spectator::distance(first, last);
+            other.size_ -= count;
+            size_ += count;
+        }
+
+        ListNodeBase *firstNode = first.node();
+        ListNodeBase *lastNode = last.node()->previous;
+        ListNodeBase::unlink(firstNode, lastNode);
+        position.node()->linkBefore(firstNode, lastNode);
+    }
+
+    void splice(const_iterator position, list &&other) { splice(position, other); }
+
+    void splice(const_iterator position, list &&other, const_iterator it)
+    { splice(position, other, it); }
+
+    void splice(const_iterator position, list &&other, const_iterator first, const_iterator last)
+    { splice(position, other, first, last); }
+
+    // ---- Changing the order ----
+
+    // Joins two sorted lists. Of equal elements, the ones in this list go first.
+    template<typename Compare>
+    void merge(list &other, Compare isLess)
+    {
+        if (this == &other) return;
+
+        iterator it = begin();
+        while (it != end() && !other.empty()) {
+            if (isLess(other.front(), *it)) splice(it, other, other.begin());
+            else ++it;
+        }
+        splice(end(), other);
+    }
+
+    void merge(list &other) { merge(other, LessThan()); }
+
+    template<typename Compare>
+    void merge(list &&other, Compare isLess) { merge(other, isLess); }
+
+    void merge(list &&other) { merge(other, LessThan()); }
+
+    // Merge sort: sort each half, then merge the halves.
+    template<typename Compare>
+    void sort(Compare isLess)
+    {
+        if (size_ < 2) return;
+
+        list half(get_allocator());
+        half.splice(half.end(), *this, begin(), spectator::next(begin(), size_ / 2));
+        try {
+            half.sort(isLess);
+            sort(isLess);
+            half.merge(*this, isLess);
+        } catch (...) {
+            // Comparing threw an exception. Do not lose any elements.
+            splice(end(), half);
+            throw;
+        }
+        splice(end(), half);
+    }
+
+    void sort() { sort(LessThan()); }
+
+    void reverse() noexcept
+    {
+        // Go around the circle, and swap the two pointers in each node.
+        ListNodeBase *node = &anchor_;
+        do {
+            spectator::swap(node->previous, node->next);
+            node = node->previous;   // This was "next" until just now.
+        } while (node != &anchor_);
+    }
+
+    void swap(list &other)
+    {
+        if (this == &other) return;
+
+        swapAllocators(alloc_, other.alloc_,
+                       typename NodeAllocTraits::propagate_on_container_swap());
+        list temporary;
+        temporary.takeAllNodes(temporary.end(), *this);
+        takeAllNodes(end(), other);
+        other.takeAllNodes(other.end(), temporary);
+    }
+
+private:
+    // Even a const_iterator has to be able to change the links around it.
+    ListNodeBase *anchor() const noexcept
+    { return const_cast<ListNodeBase *>(&anchor_); }
+
+    // Returns the position of the first node.
+    iterator takeAllNodes(const_iterator position, list &other) noexcept
+    {
+        if (other.empty()) return iterator(position.node());
+
+        ListNodeBase *first = other.anchor_.next;
+        ListNodeBase *last = other.anchor_.previous;
+        ListNodeBase::unlink(first, last);
+        position.node()->linkBefore(first, last);
+        size_ += other.size_;
+        other.size_ = 0;
+        return iterator(first);
+    }
+
+    template<typename InputIterator>
+    void addAll(InputIterator first, InputIterator last)
+    {
+        for (; first != last; ++first)
+            emplace_back(*first);
+    }
+
+    void moveElementsFrom(list &other)
+    {
+        for (T &element : other)
+            emplace_back(spectator::move(element));
+        other.clear();
+    }
+
+    NodeAlloc alloc_;
+    ListNodeBase anchor_;
+    size_type size_;
+};
+
+template<typename T, typename Alloc>
+void swap(list<T, Alloc> &a, list<T, Alloc> &b)
+{ a.swap(b); }
+
+// ---- Comparing ----
+
+template<typename T, typename Alloc>
+bool operator==(const list<T, Alloc> &a, const list<T, Alloc> &b)
+{ return a.size() == b.size() && spectator::equal(a.begin(), a.end(), b.begin()); }
+
+template<typename T, typename Alloc>
+bool operator<(const list<T, Alloc> &a, const list<T, Alloc> &b)
+{ return spectator::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end()); }
+
+template<typename T, typename Alloc>
+bool operator!=(const list<T, Alloc> &a, const list<T, Alloc> &b)
+{ return !(a == b); }
+
+template<typename T, typename Alloc>
+bool operator>(const list<T, Alloc> &a, const list<T, Alloc> &b)
+{ return b < a; }
+
+template<typename T, typename Alloc>
+bool operator<=(const list<T, Alloc> &a, const list<T, Alloc> &b)
+{ return !(b < a); }
+
+template<typename T, typename Alloc>
+bool operator>=(const list<T, Alloc> &a, const list<T, Alloc> &b)
+{ return !(a < b); }
+
+} // close namespace spectator
+
+#endif
